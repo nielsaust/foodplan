@@ -21,6 +21,7 @@ const foods: Record<string, [kcal: number, protein: number, fiber: number, divis
 export function nutrition(recipe: Recipe) {
   const totals = { kcal: 0, protein: 0, fiber: 0 }
   for (const [id, quantity] of Object.entries(recipe.amounts)) {
+    if (quantity === null) continue
     const food = foods[id]
     if (!food) return undefined
     const [kcal, protein, fiber, divisor] = food

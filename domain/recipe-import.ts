@@ -2,12 +2,12 @@ import { unitChoices } from './units.ts'
 
 export const importExample = {
   title: 'Tomatensoep', subtitle: 'Met verse basilicum', cuisine: 'Italiaans geïnspireerd',
-  description: 'Een eenvoudige soep van tomaten en basilicum.', minutes: 25, servings: 2,
+  description: 'Een eenvoudige soep van tomaten en basilicum.', minutes: 25, servings: 2, minimumServings: 1,
   source: null,
   ingredients: [
     { key: 'tomaat', name: 'Tomaten', amount: 600, unit: 'g' },
     { key: 'water', name: 'Water', amount: 300, unit: 'ml' },
-    { key: 'basilicum', name: 'Basilicum', amount: 5, unit: 'g' },
+    { key: 'basilicum', name: 'Basilicum', amount: null, unit: '' },
   ],
   steps: ['Snijd {tomaat} in stukken.', 'Breng de tomaten met {water} aan de kook en laat 20 minuten zacht koken.', 'Voeg {basilicum} toe en pureer de soep.'],
   tags: [],
@@ -29,9 +29,10 @@ Gebruik HTTP POST met Content-Type: application/json. Stuur het JSON-object zelf
 Invoerregels:
 - title: verplicht, 1–100 tekens. subtitle: verplicht, maximaal 160 tekens; mag leeg zijn. cuisine: verplicht, 1–80 tekens; gebruik "Onbekend" als de keuken niet blijkt. description: verplicht, 1–1600 tekens, een korte samenvatting van het recept.
 - minutes: gehele totale bereidingstijd, 1–600 minuten. servings: oorspronkelijk aantal standaardporties, getal > 0 en maximaal 100. Alle ingredient.amount-waarden gelden SAMEN voor dit aantal porties. De server rekent ze om naar één portie; deel ze dus niet vooraf. Een hoeveelheid per portie mag maximaal 10000 zijn.
+- Optioneel minimumServings: geheel getal 1–100, standaard 1 (vrij schaalbaar). Alleen bij een vaste bereidingsgrootte, zoals een hele lasagneschotel voor 4 personen, gebruik je minimumServings: 4. Dit is zowel het minimum als de stapgrootte: 4, 8, 12, enzovoort, door meerdere schotels te maken. Het oorspronkelijke aantal servings betekent niet automatisch dat het recept een vaste bereidingsgrootte heeft. Vraag bij twijfel of het gerecht in kleinere hoeveelheden gemaakt kan worden en hoeveel porties één schotel of bereiding oplevert. servings blijft het aantal porties waarvoor de aangeleverde ingrediënten gelden; minimumServings verandert de omrekening naar één portie niet. Beschrijf de bereiding per schotel en vermeld dat bij veelvouden meerdere schotels nodig zijn; vermenigvuldig de oventijd niet automatisch.
 - source: de oorspronkelijke http(s)-receptlink (maximaal 2048 tekens), of null voor een eigen recept/omschrijving. Geen verzonnen bron.
-- ingredients: 1–50 ingrediënten met elk key (uniek, kleine letters/cijfers/koppeltekens, begint met letter, maximaal 48 tekens), name (1–80 tekens, benoem relevante vorm zoals droog of uitgelekt), amount (positief getal, geen tekst of bereik) en unit.
-- Toegestane unit-waarden: ${unitChoices.map(unit => unit.id).join(', ')}. Zet "naar smaak", "een blik", een snuf of een onbekend formaat niet stilzwijgend om in een getal: vraag door. Vraag bij een onduidelijke omrekening tussen gewicht, volume en stuks om verduidelijking.
+- ingredients: 1–50 ingrediënten met elk key (uniek, kleine letters/cijfers/koppeltekens, begint met letter, maximaal 48 tekens), name (1–80 tekens, benoem relevante vorm zoals droog of uitgelekt), amount (positief getal, geen tekst of bereik) en unit. Voor ingrediënten naar smaak: unit: "" en amount: null (of laat amount weg); daarvoor is geen hoeveelheid nodig en vindt geen berekening per portie plaats.
+- Toegestane unit-waarden: ${unitChoices.filter(unit => unit.id).map(unit => unit.id).join(', ')}, en "" voor geen eenheid (naar smaak). Gebruik bij "naar smaak" unit: "" en amount: null; vraag daarvoor geen getal. Zet "een blik", een snuf of een onbekend formaat niet stilzwijgend om in een getal: vraag door. Vraag bij een onduidelijke omrekening tussen gewicht, volume en stuks om verduidelijking.
 - steps: 1–30 concrete, opeenvolgende stappen, elk 1–600 tekens. Verwijs naar ingrediënten via {key}, bijvoorbeeld {tomaat}. Voor een deel gebruik je {key:0.5} (fractie > 0 en maximaal 1). Zo schalen hoeveelheden mee. Schrijf geen vaste ingrediënthoeveelheden in de staptekst. Elke verwijzing moet voorkomen in ingredients; gebruik geen andere accolades.
 - tags: verplicht, maximaal 20 unieke kenmerken van 1–40 tekens; [] mag. Voeg dieet- of allergielabels alleen toe als je die kunt onderbouwen; gok niet.
 - Optioneel nutrition: object met uitsluitend kcal, protein, fiber, carbs, fat; getallen 0–10000 PER PORTIE (kcal respectievelijk gram). Alleen invullen als bekend, anders weglaten. Andere velden zijn niet toegestaan.

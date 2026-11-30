@@ -38,10 +38,12 @@ export function RecipeEditor({ recipe, busy, publicTerms, privateTerms, onSave, 
   onSave: (recipe: Recipe, terms: Terms) => void; cancel: () => void
 }) {
   const [draft, setDraft] = useState(recipe)
+  const [batchInput, setBatchInput] = useState(String(recipe.minimumServings ?? 4))
+  const batchSize = draft.minimumServings ?? 1
   const [imageError, setImageError] = useState('')
   const [loadingImage, setLoadingImage] = useState(false)
   const [newIngredient, setNewIngredient] = useState('')
-  const [unit, setUnit] = useState('')
+  const [unit, setUnit] = useState('choose')
   const [newIngredients, setNewIngredients] = useState<Ingredient[]>([])
   const [newTags, setNewTags] = useState<Tag[]>(() => recipe.tagIds ? [] : [...new Map(recipe.tags.map(name => [nameKey(name), name])).values()]
     .filter(name => ![...publicTerms.tags, ...privateTerms.tags].some(tag => nameKey(tag.name) === nameKey(name)))
@@ -82,9 +84,9 @@ export function RecipeEditor({ recipe, busy, publicTerms, privateTerms, onSave, 
   const [steps, setSteps] = useState(() => draft.steps.map((text, id) => ({ id, text: replaceReferences(text, codes) })))
   const setField = <K extends keyof Recipe>(key: K, value: Recipe[K]) => setDraft(current => ({ ...current, [key]: value }))
   function addIngredient(ingredient: Ingredient) {
-    if (!Object.hasOwn(draft.amounts, ingredient.id)) setField('amounts', { ...draft.amounts, [ingredient.id]: 1 })
+    if (!Object.hasOwn(draft.amounts, ingredient.id)) setField('amounts', { ...draft.amounts, [ingredient.id]: ingredient.unit ? 1 : null })
     setNewIngredient('')
-    setUnit('')
+    setUnit('choose')
   }
   function selectTag(tag: Tag) {
     if (selectedTags.length < 20 && !selectedTags.includes(tag.id)) setSelectedTags([...selectedTags, tag.id])
@@ -117,6 +119,16 @@ export function RecipeEditor({ recipe, busy, publicTerms, privateTerms, onSave, 
       <label>Keuken<input required maxLength={80} value={draft.cuisine} onChange={event => setField('cuisine', event.target.value)}/></label>
       <label>Bereidingstijd (minuten)<input type="number" required min={1} max={600} value={draft.minutes || ''} onChange={event => setField('minutes', Number(event.target.value))}/></label>
     </div>
+    <fieldset className="full-width"><legend>Minimum aantal porties</legend>
+      <label className="check-row portion-switch"><span>Minimum instellen</span><input type="checkbox" role="switch" checked={batchSize > 1} disabled={busy}
+        onChange={event => { setBatchInput('4'); setField('minimumServings', event.target.checked ? 4 : undefined) }}/></label>
+      {batchSize > 1 && <label>Aantal porties<input type="number" required min={2} max={100} step={1} value={batchInput}
+        onChange={event => {
+          setBatchInput(event.target.value)
+          if (event.target.validity.valid) setField('minimumServings', event.target.valueAsNumber)
+        }}/></label>}
+      <small>{batchSize > 1 ? `Minimaal ${batchSize} porties. Je schaalt naar ${batchSize * 2}, ${batchSize * 3}, enzovoort. De planning en boodschappenlijst ronden af op een veelvoud van dit aantal.` : 'Vrij schaalbaar naar het aantal mee-eters.'}</small>
+    </fieldset>
     <label>Omschrijving<textarea required maxLength={1600} rows={3} value={draft.description} onChange={event => setField('description', event.target.value)}/></label>
     <label>Herkomst<select value={draft.source === undefined ? 'unknown' : draft.source === null ? 'original' : 'source'}
       onChange={event => setField('source', event.target.value === 'original' ? null : event.target.value === 'source' ? '' : undefined)}>
@@ -160,11 +172,11 @@ export function RecipeEditor({ recipe, busy, publicTerms, privateTerms, onSave, 
         }}/>
       </label>)}</div>
     </fieldset>
-    <h3>Ingrediënten voor één portie</h3>
+    <h3>Ingrediënten voor {batchSize > 1 ? `${batchSize} porties (één schotel of bereiding)` : 'één portie'}</h3>
     {Object.entries(draft.amounts).map(([id, value]) => <div className="ingredient-edit" key={id}>
       <span>{ingredients[id].name}</span>
-      <input aria-label={'Hoeveelheid ' + ingredients[id].name} type="number" required min="0.000001" max={10000} step="any" value={value || ''}
-        onChange={event => setField('amounts', { ...draft.amounts, [id]: Number(event.target.value) })}/>
+      {ingredients[id].unit ? <input aria-label={'Hoeveelheid ' + ingredients[id].name} type="number" required min="0.000001" max={10000 * batchSize} step="any" value={value === null ? '' : value * batchSize || ''}
+        onChange={event => setField('amounts', { ...draft.amounts, [id]: Number(event.target.value) / batchSize })}/> : <span>naar smaak</span>}
       <small>{ingredients[id].unit}</small>
       <button className="icon-button" type="button" aria-label={ingredients[id].name + ' verwijderen'} onClick={() => {
         const amounts = { ...draft.amounts }
@@ -176,19 +188,19 @@ export function RecipeEditor({ recipe, busy, publicTerms, privateTerms, onSave, 
       }}><Icon name="close" size={16}/></button>
     </div>)}
     <TermPicker label="Ingrediënt zoeken of toevoegen" options={Object.values(ingredients)} maxLength={80}
-      describe={ingredient => [ingredient.unit, publicTerms.ingredients.some(item => item.id === ingredient.id) ? 'Publiek' : 'Privé'].join(' · ')}
-      pick={addIngredient} create={name => { setNewIngredient(name); setUnit('') }}/>
+      describe={ingredient => [ingredient.unit || 'naar smaak', publicTerms.ingredients.some(item => item.id === ingredient.id) ? 'Publiek' : 'Privé'].join(' · ')}
+      pick={addIngredient} create={name => { setNewIngredient(name); setUnit('choose') }}/>
     {newIngredient && <div className="form-row editor-add">
       <label>Eenheid voor {newIngredient}<select value={unit} onChange={event => setUnit(event.target.value)}>
-        <option value="">Kies een eenheid</option>
-        {unitChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label} ({choice.id})</option>)}
+        <option value="choose">Kies een eenheid</option>
+        {unitChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}{choice.id ? ` (${choice.id})` : ''}</option>)}
       </select></label>
-      <button className="button" type="button" disabled={!unit} onClick={() => {
+      <button className="button" type="button" disabled={unit === 'choose'} onClick={() => {
         const ingredient = { id: createTermId('ingredient'), name: newIngredient, unit, group: 'Overige ingrediënten' }
         setNewIngredients([...newIngredients, ingredient])
         addIngredient(ingredient)
       }}><Icon name="plus" size={16}/> {publicOnly ? 'Publiek ingrediënt toevoegen' : 'Privé-ingrediënt toevoegen'}</button>
-      <button className="button text" type="button" onClick={() => { setNewIngredient(''); setUnit('') }}>Annuleren</button>
+      <button className="button text" type="button" onClick={() => { setNewIngredient(''); setUnit('choose') }}>Annuleren</button>
     </div>}
     <h3>Bereiding</h3>
     <small>Koppel een ingrediënt aan een stap om de hoeveelheid mee te laten schalen.</small>

@@ -1,6 +1,7 @@
 export type UnitSystem = 'metric' | 'us'
 
 const units = {
+  '': ['none', 1, 'Geen eenheid (naar smaak)'],
   g: ['mass', 1, 'gram'],
   kg: ['mass', 1000, 'kilogram'],
   oz: ['mass', 28.349523125, 'ounce'],
@@ -23,6 +24,7 @@ export const unitChoices = Object.entries(units).map(([id, [, , label]]) => ({ i
 export const isUnit = (value: string): value is keyof typeof units => Object.hasOwn(units, value)
 export function quantityInUnit(value: number, from: string, to: string): number | undefined {
   if (!isUnit(from) || !isUnit(to)) return undefined
+  if (!from || !to) return undefined
   if (from === to) return value
   if (units[from][0] !== units[to][0] || units[from][0] === 'count') return undefined
   return value * units[from][1] / units[to][1]
@@ -31,7 +33,7 @@ const metric = new Set(['g', 'kg', 'ml', 'l', 'tl', 'el', 'cm'])
 const spoons: Record<string, keyof typeof units> = { tl: 'tsp', el: 'tbsp', tsp: 'tl', tbsp: 'el' }
 
 export function convertQuantity(value: number, unit: string, system: UnitSystem) {
-  if (!isUnit(unit)) return { value, unit }
+  if (!unit || !isUnit(unit)) return { value, unit }
   const [dimension, factor] = units[unit]
   if (dimension === 'count' || metric.has(unit) === (system === 'metric')) return { value, unit }
 

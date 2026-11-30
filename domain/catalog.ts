@@ -61,6 +61,7 @@ export type Recipe = {
   subtitle: string
   cuisine: string
   minutes: number
+  minimumServings?: number
   theme: string
   imageAi?: boolean
   image?: string
@@ -70,7 +71,7 @@ export type Recipe = {
   tags: string[]
   tagIds?: string[]
   translations?: Localized<{ title: string; subtitle: string; cuisine: string; description: string; steps: string[] }>
-  amounts: Record<string, number>
+  amounts: Record<string, number | null>
   steps: string[]
 }
 

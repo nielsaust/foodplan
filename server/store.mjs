@@ -42,7 +42,7 @@ export function validateTerm(term, kind, allowBuiltin = false) {
   requireInput(record(term) && typeof term.id === 'string' && (builtin || new RegExp('^' + kind + '-[a-f0-9]{32}$').test(term.id)) &&
     nameOk(term.name, ingredient ? 80 : 40) && localized(term.translations, { name: value => nameOk(value, ingredient ? 80 : 40) }) && (!ingredient || ((term.group === undefined || (typeof term.group === 'string' && term.group.length <= 80)) && typeof term.unit === 'string' && isUnit(term.unit) && (term.code === undefined || (typeof term.code === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(term.code) && term.code.length <= 64)))))
   return ingredient
-    ? { id: term.id, name: term.name.trim(), unit: builtin?.unit ?? term.unit, code: term.code, group: term.group?.trim() ?? builtin?.group ?? 'Overige ingrediënten', shelfDays: builtin?.shelfDays ?? term.shelfDays, translations: term.translations }
+    ? { id: term.id, name: term.name.trim(), unit: term.unit, code: term.code, group: term.group?.trim() ?? builtin?.group ?? 'Overige ingrediënten', shelfDays: builtin?.shelfDays ?? term.shelfDays, translations: term.translations }
     : { id: term.id, name: term.name.trim(), translations: term.translations }
 }
 
@@ -107,6 +107,7 @@ export function validateRecipe(recipe, ingredients = ingredientById, tags = base
     (recipe.nutrition === undefined || (record(recipe.nutrition) && Object.entries(recipe.nutrition).every(([key, value]) =>
       Object.hasOwn(nutritionLabels, key) && Number.isFinite(value) && value >= 0 && value <= 10000))) &&
     Number.isInteger(recipe.minutes) && recipe.minutes >= 1 && recipe.minutes <= 600 &&
+    (recipe.minimumServings === undefined || (Number.isInteger(recipe.minimumServings) && recipe.minimumServings >= 1 && recipe.minimumServings <= 100)) &&
     ['gold', 'rose', 'green'].includes(recipe.theme) &&
     (recipe.imageAi === undefined || typeof recipe.imageAi === 'boolean') &&
     (recipe.image === undefined || (typeof recipe.image === 'string' && recipe.image.length <= 140000 &&
@@ -118,7 +119,7 @@ export function validateRecipe(recipe, ingredients = ingredientById, tags = base
       new Set(recipe.tagIds).size === recipe.tagIds.length)) &&
     recipe.amounts && typeof recipe.amounts === 'object' && !Array.isArray(recipe.amounts) &&
     Object.keys(recipe.amounts).length > 0 && Object.entries(recipe.amounts).every(([id, value]) =>
-      Object.hasOwn(ingredients, id) && Number.isFinite(value) && value > 0 && value <= 10000) &&
+      Object.hasOwn(ingredients, id) && (ingredients[id].unit === '' ? value === null : Number.isFinite(value) && value > 0 && value <= 10000)) &&
     localized(recipe.translations, recipeTranslationFields) &&
     Array.isArray(recipe.steps) && recipe.steps.length > 0 && recipe.steps.length <= 30 &&
     recipe.steps.every(step => nameOk(step, 600)))
@@ -134,7 +135,7 @@ export function validateRecipe(recipe, ingredients = ingredientById, tags = base
   }
 }
 
-function importState(backup, publicRecipes) {
+function importState(backup, publicRecipes, publicIngredients) {
   const unique = (values, key) => new Set(values.map(key)).size === values.length
   if (backup?.format !== 'aan-tafel' || backup.version !== 1 || !record(backup.state)) {
     throw new InputError('Kies een geldig Aan tafel-back-upbestand.')
@@ -155,7 +156,7 @@ function importState(backup, publicRecipes) {
     requireInput(record(recipeEdits))
     for (const [id, recipe] of Object.entries(recipeEdits)) {
       requireInput(recipe?.id === id)
-      validateRecipe(recipe, { ...ingredientById, ...customIngredients }, { ...baseTagById, ...customTags })
+      validateRecipe(recipe, { ...ingredientById, ...publicIngredients, ...customIngredients }, { ...baseTagById, ...customTags })
     }
   }
   const catalog = householdRecipes({ recipeEdits, includeStarterRecipes, publicRecipes })
@@ -221,10 +222,10 @@ function apply(state, action, publicTerms = emptyTerms) {
     case 'saveRecipe': {
       const recipe = prepareTerms(state, action.recipe, action.terms ?? emptyTerms, publicTerms)
       requireInput(!recipes.some(starter => starter.id === recipe.id) || Object.hasOwn(state.recipeEdits ?? {}, recipe.id))
-      const { imageAi, image, id, title, subtitle, cuisine, description, minutes, theme, tags, tagIds, amounts, steps, translations, source, nutrition } = recipe
+      const { imageAi, image, id, title, subtitle, cuisine, description, minutes, minimumServings, theme, tags, tagIds, amounts, steps, translations, source, nutrition } = recipe
       state.recipeEdits = { ...state.recipeEdits, [id]: {
         id, imageAi, image, tagIds, translations, nutrition, title: title.trim(), subtitle: subtitle.trim(), cuisine: cuisine.trim(),
-        description: description.trim(), source: source?.trim() ?? source, minutes, theme,
+        description: description.trim(), source: source?.trim() ?? source, minutes, minimumServings, theme,
         tags: [...new Set(tags.map(tag => tag.trim()))], amounts, steps: steps.map(step => step.trim()),
       } }
       break
@@ -444,7 +445,7 @@ export function openStore(file) {
     write(groupId, action, restore = false) {
       return transaction(() => {
         const { state, revision } = read(groupId)
-        const next = restore ? importState(action, addCatalog({ meals: action?.state?.meals ?? [] }).publicRecipes) : addCatalog(state)
+        const next = restore ? importState(action, addCatalog({ meals: action?.state?.meals ?? [] }).publicRecipes, Object.fromEntries(publicTerms().ingredients.map(item => [item.id, item]))) : addCatalog(state)
         if (restore && db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'ingredient_merges'").get()) {
           const merged = db.prepare("SELECT source_id FROM ingredient_merges WHERE group_id = '' OR group_id = ?").all(groupId)
           if (Object.values(next.recipeEdits ?? {}).some(recipe => merged.some(row => Object.hasOwn(recipe.amounts, row.source_id)))) throw new InputError('Deze back-up bevat een samengevoegd ingrediënt. Werk de receptverwijzingen bij voordat je de back-up herstelt.')

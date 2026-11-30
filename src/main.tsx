@@ -1,6 +1,6 @@
 import type { RefObject } from 'react'
 import { FileUpload } from './file-upload'
-import { cookingPortions } from '../domain/planning'
+import { cookingPortions, recipePortions, requestedPortions } from '../domain/planning'
 import { pagePaths, pageFromPath, adminSections, recipeIdFromPath, recipePath } from '../domain/navigation'
 import { TermPicker } from './term-picker'
 import { nameKey } from '../domain/terms'
@@ -322,12 +322,17 @@ function RecipeDetail({ recipe, privateRecipe, date, state, save, close, busy, e
   const [deletingPublic, setDeletingPublic] = useState(false)
   const [planning, setPlanning] = useState(false)
   const planningId = useId()
-  const [scale, setScale] = useState(date ? cookingPortions(state, date) : 1)
+  const minimum = recipe.minimumServings ?? 1
+  const fixed = minimum > 1
+  const maximum = fixed ? Math.floor(200 / minimum) * minimum : 200
+  const requested = date ? requestedPortions(state, date) : minimum
+  const [scale, setScale] = useState(() => Math.max(fixed ? minimum : 0, recipePortions(recipe, requested)))
   const [cooking, setCooking] = useState<number | null>(null)
   const planningDays = datesFrom(today(), 7)
   const describe = (id: string, fraction = 1) => {
     const item = ingredients[id]
-    return ingredientAmount(recipe.amounts[id] * scale, item.unit, unitSystem, fraction) + ' ' + item.name.toLocaleLowerCase('nl')
+    if (!item.unit) return item.name.toLocaleLowerCase('nl') + ' naar smaak'
+    return ingredientAmount(recipe.amounts[id] === null ? null : recipe.amounts[id] * scale, item.unit, unitSystem, fraction) + ' ' + item.name.toLocaleLowerCase('nl')
   }
   const steps = recipe.steps.map(step => step.split(/(\{[^}]+\})/g).map((part, index) => {
     if (!part.startsWith('{')) return part
@@ -384,19 +389,26 @@ function RecipeDetail({ recipe, privateRecipe, date, state, save, close, busy, e
     {recipe.source && <p className="fine-print">Bron: <a href={recipe.source} target="_blank" rel="noreferrer">{new URL(recipe.source).hostname}</a></p>}
     <div className="tags">{recipe.tags.map(tag => <span className={isAllergyTag(tag) ? "allergy-tag" : undefined} key={tag}>{tag}</span>)}</div>
     <div className="portion-bar">
-      <div><strong>Hoeveelheden</strong><small>{date ? 'Start met de porties van de mee-eters' : 'Het basisrecept is voor één persoon'}</small></div>
+      <div><strong>Hoeveelheden</strong><small>{fixed ? `Per ${minimum} porties · minimaal één hele schotel of bereiding` : date ? 'Start met de porties van de mee-eters' : 'Het basisrecept is voor één persoon'}</small>
+        {fixed && <small>{scale / minimum} × de basisbereiding van {minimum} porties</small>}
+      </div>
       <div className="portion-stepper segmented-control">
-        <button type="button" className="icon-button" aria-label="Eén portie minder" disabled={scale <= 0} onClick={() => setScale(value => Math.max(0, value - 1))}>−</button>
-        <label><input type="number" min="0" max="200" step="0.25" aria-label="Aantal porties" value={scale} onChange={event => {
+        <button type="button" className="icon-button" aria-label={fixed ? `${minimum} porties minder` : 'Eén portie minder'} disabled={scale <= (fixed ? minimum : 0)} onClick={() => setScale(value => Math.max(fixed ? minimum : 0, value - (fixed ? minimum : 1)))}>−</button>
+        {fixed ? <label><select aria-label="Aantal porties" value={scale} onChange={event => setScale(Number(event.target.value))}>
+          {Array.from({ length: Math.max(maximum, scale) / minimum }, (_, index) => (index + 1) * minimum).map(value => <option key={value} value={value}>{value} porties</option>)}
+        </select></label> : <label><input type="number" min="0" max="200" step="0.25" aria-label="Aantal porties" value={scale} onChange={event => {
           const value = event.target.valueAsNumber
           if (Number.isFinite(value) && value >= 0 && value <= 200) setScale(value)
-        }}/><span>{scale === 1 ? 'portie' : 'porties'}</span></label>
-        <button type="button" className="icon-button" aria-label="Eén portie meer" disabled={scale >= 200} onClick={() => setScale(value => Math.min(200, value + 1))}>+</button>
+        }}/><span>{scale === 1 ? 'portie' : 'porties'}</span></label>}
+        <button type="button" className="icon-button" aria-label={fixed ? `${minimum} porties meer` : 'Eén portie meer'} disabled={scale >= maximum} onClick={() => setScale(value => Math.min(maximum, value + (fixed ? minimum : 1)))}>+</button>
       </div>
     </div>
+    {fixed && date && <p className="fine-print">{amount(requested, 'porties')} nodig, inclusief geplande kliekdagen. De boodschappenlijst rekent met {amount(cookingPortions(state, date), 'porties')}.
+      {scale > requested && ` Bij deze bereiding houd je ${amount(scale - requested, 'porties')} over.`}</p>}
+
     <p className="print-portions">Voor {amount(scale, scale === 1 ? "portie" : "porties")}</p>
     <div className="recipe-columns"><section className="recipe-ingredients"><h3>Ingrediënten</h3>
-    <ul className="ingredients">{Object.entries(recipe.amounts).map(([id, base]) => <li key={id}><span>{ingredients[id].name}</span><strong>{ingredientAmount(base * scale, ingredients[id].unit, unitSystem)}</strong></li>)}</ul>
+    <ul className="ingredients">{Object.entries(recipe.amounts).map(([id, base]) => <li key={id}><span>{ingredients[id].name}</span><strong>{ingredientAmount(base === null ? null : base * scale, ingredients[id].unit, unitSystem)}</strong></li>)}</ul>
     </section><section className="recipe-preparation"><div className="steps-heading">
       <h3>Stap voor stap</h3>
       <button className="button" onClick={() => setCooking(0)}>Kookmodus</button>
@@ -534,6 +546,9 @@ function DayMealPicker({ date, state, recipes, busy, save, openRecipe, beforeDon
         <button className="icon-button" disabled={busy} aria-label="Planning verwijderen" title="Planning verwijderen" onClick={() => void choose(null)}><Icon name="close"/></button>
       </div>}
     </div>
+    {currentRecipe && !meal?.leftoverOf && (currentRecipe.minimumServings ?? 1) > 1 && <p className="fine-print">
+      {amount(requestedPortions(state, date), 'porties')} nodig, inclusief kliekdagen · {amount(cookingPortions(state, date), 'porties')} bereiden in veelvouden van {currentRecipe.minimumServings}.
+    </p>}
     {(editing || !meal) && <div className="day-meal-editor">
       <div className="day-meal-modes" role="group" aria-label="Soort avondplanning">
         <button className={'button' + (mode === 'recipe' ? ' primary' : '')} aria-pressed={mode === 'recipe'} onClick={() => setMode('recipe')}>Recept kiezen</button>
@@ -741,7 +756,7 @@ function Shopping({ state, save, busy, unitSystem }: { state: State; save: (acti
         {items.filter(item => item.group === group).map(item => {
           const shelfDays = item.shelfDays
           const later = shelfDays === undefined ? [] : item.uses.filter(([date]) => date >= addDays(start, shelfDays))
-          const laterAmount = later.reduce((total, [, quantity]) => total + quantity, 0)
+          const laterAmount = later.reduce((total, [, quantity]) => total + (quantity ?? 0), 0)
           return <label className={'check-row ' + (item.checked ? 'done' : '')} key={item.key}>
             <input type="checkbox" checked={item.checked} disabled={busy} onChange={event => void save({ type: 'check', key: item.key, checked: event.target.checked, start, days })}/>
             <span>{item.name}<small>{later.length ? ingredientAmount(laterAmount, item.unit, unitSystem) + ' later kopen voor ' + later.map(([date]) => formatShort(date)).join(', ') : 'Nodig op ' + item.uses.map(([date]) => formatShort(date)).join(', ')}</small></span>

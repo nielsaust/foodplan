@@ -164,7 +164,7 @@ test('HTTP endpoints authenticate creation and accept an external agent POST exa
     assert.equal((await post('{')).status, 400)
     assert.equal((await post('x'.repeat(256 * 1024 + 1))).status, 413)
     assert.equal((await post('{}')).status, 400)
-    const imported = await post(JSON.stringify(importExample))
+    const imported = await post(JSON.stringify({ ...importExample, minimumServings: 4 }))
     assert.equal(imported.status, 201)
     assert.equal((await imported.json()).recipe.title, importExample.title)
     assert.equal((await post(JSON.stringify(importExample))).status, 401)
@@ -172,10 +172,42 @@ test('HTTP endpoints authenticate creation and accept an external agent POST exa
     const { state } = await stateResponse.json()
     assert.equal(Object.values(state.recipeEdits).length, 1)
     assert.equal(Object.values(state.recipeEdits)[0].amounts.water, 150)
+    assert.equal(Object.values(state.recipeEdits)[0].minimumServings, 4)
   } finally {
     const stopped = new Promise(resolve => server.once('exit', resolve))
     server.kill()
     if (server.exitCode === null) await stopped
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+test('imports accept null or omitted amounts for ingredients to taste and reject numeric amounts', () => {
+  for (const amount of [null, undefined]) {
+    const { store, service, create } = setup()
+    const body = structuredClone(importExample)
+    body.ingredients.push({ key: 'zout', name: 'Zout', unit: '', ...(amount === undefined ? {} : { amount }) })
+    body.steps.push('Breng op smaak met {zout}.')
+    const { recipe: { id } } = service.receive(create().code, body)
+    const state = store.read('group-a').state
+    const salt = Object.values(state.customIngredients).find(item => item.name === 'Zout')
+    assert.equal(salt.unit, '')
+    assert.equal(state.recipeEdits[id].amounts[salt.id], null)
+    const invalid = structuredClone(body)
+    invalid.ingredients.at(-1).amount = 1
+    const { code } = create()
+    assert.throws(() => service.receive(code, invalid), /amount/)
+    service.requireActive(code)
+    store.db.close()
+  }
+})
+
+test('imports reuse the managed unit of builtin ingredients instead of their original unit', () => {
+  const { store, service, create } = setup()
+  const auth = createAuth(store, async () => {})
+  auth.moderation.editIngredient({ id: 'water', name: 'Water', code: '', unit: '' })
+  const body = structuredClone(importExample)
+  body.ingredients[1] = { key: 'water', name: 'Water', amount: null, unit: '' }
+  const { recipe: { id } } = service.receive(create().code, body)
+  assert.equal(store.read('group-a').state.recipeEdits[id].amounts.water, null)
+  store.db.close()
 })

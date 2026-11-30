@@ -79,33 +79,47 @@ export function cookingQuantity(value: number, unit: string) {
   return step && value > 0 ? Math.max(step, Math.ceil(value / step - 1e-9) * step) : value
 }
 
-export function ingredientAmount(value: number, unit: string, system: UnitSystem = 'metric', fraction = 1) {
+export function ingredientAmount(value: number | null, unit: string, system: UnitSystem = 'metric', fraction = 1) {
+  if (!unit || value === null) return 'naar smaak'
   const converted = convertQuantity(value, unit, system)
   const rounded = converted.unit === unit ? cookingQuantity(value, unit) : converted.value
   return amount(rounded * fraction, converted.unit)
 }
 export const amount = (value: number, unit: string) => quantity.format(value) + ' ' + unit
 
-export const purchaseKey = (id: string, date: string, quantity: number) => JSON.stringify([id, date, quantity])
+export const purchaseKey = (id: string, date: string, quantity: number | null) => JSON.stringify([id, date, quantity])
 
-export const cookingPortions = (state: State, date: string) => portions(diners(state, date)) +
+// Ingredient amounts remain per serving; round only the combined demand for a cooking day.
+export function recipePortions(recipe: Recipe, requested: number) {
+  const minimum = recipe.minimumServings ?? 1
+  return minimum > 1 && requested > 0 ? Math.ceil(requested / minimum - 1e-9) * minimum : requested
+}
+
+export const requestedPortions = (state: State, date: string) => portions(diners(state, date)) +
   state.meals.filter(meal => meal.leftoverOf === date).reduce((sum, meal) => sum + portions(diners(state, meal.date)), 0)
+
+export function cookingPortions(state: State, date: string) {
+  const requested = requestedPortions(state, date)
+  const meal = state.meals.find(meal => meal.date === date)
+  const recipe = meal && householdRecipes(state)[meal.recipeId]
+  return recipe && !meal.leftoverOf ? recipePortions(recipe, requested) : requested
+}
 
 export function shoppingItems(state: State, start: string, days: number) {
   const catalog = householdRecipes(state)
   const ingredients = householdIngredients(state)
   const purchased = new Set(state.purchased)
-  const totals = new Map<string, { total: number; uses: [string, number][] }>()
+  const totals = new Map<string, { total: number | null; uses: [string, number | null][] }>()
   for (const date of datesFrom(start, days)) {
     const meal = state.meals.find(item => item.date === date)
     const scale = cookingPortions(state, date)
     if (!meal || meal.leftoverOf || !scale || !catalog[meal.recipeId]) continue
     for (const [id, base] of Object.entries(catalog[meal.recipeId].amounts)) {
       if (!ingredients[id].group) continue
-      const value = base * scale
+      const value = ingredients[id].unit && base !== null ? base * scale : null
       if (purchased.has(purchaseKey(id, date, value))) continue
       const entry = totals.get(id) ?? { total: 0, uses: [] }
-      entry.total += value
+      entry.total = value === null ? null : (entry.total ?? 0) + value
       entry.uses.push([date, value])
       totals.set(id, entry)
     }

@@ -215,3 +215,98 @@ test('bulk category assignment preserves names and codes, updates both scopes an
   assert.throws(() => moderation.assignCategory({ ingredients: [{ id: targetId }], group: 'missing' }))
   store.db.close()
 })
+
+test('unit edits convert private recipes and pending snapshots without changing another household', () => {
+  const { store, moderation, seed } = setup()
+  const source = { id: sourceId, name: 'Waterbron', unit: 'l', group: 'Voorraadkast' }
+  const recipe = seed('group-a', source)
+  seed('group-b', source)
+  moderation.submit('group-a', recipe.id)
+  const pending = moderation.list().find(item => item.status === 'pending')
+  const beforeB = store.read('group-b')
+  moderation.editIngredient({ groupId: 'group-a', id: sourceId, name: source.name, code: '', unit: 'ml' })
+  const state = store.read('group-a').state
+  assert.equal(state.recipeEdits[recipe.id].amounts[sourceId], 2000)
+  assert.equal(state.customIngredients[sourceId].unit, 'ml')
+  assert.equal(moderation.review(pending.id).recipe.amounts[sourceId], 2000)
+  assert.equal(moderation.review(pending.id).ingredients[sourceId].unit, 'ml')
+  assert.deepEqual(store.read('group-b'), beforeB)
+  store.db.close()
+})
+
+test('builtin unit edits update public recipes and support no unit without scaling or summing', () => {
+  const { store, moderation } = setup()
+  moderation.editIngredient({ id: 'pepper', name: 'Zwarte peper', code: '', unit: '' })
+  assert.equal(store.publicTerms().ingredients.find(item => item.id === 'pepper').unit, '')
+  const recipe = moderation.publicRecipes().find(item => Object.hasOwn(item.amounts, 'pepper'))
+  assert.equal(recipe.amounts.pepper, null)
+  store.write('group-a', { type: 'person', id: 'person', name: 'Persoon', factor: 4 })
+  store.write('group-a', { type: 'meal', date: '2026-11-24', recipeId: recipe.id })
+  store.write('group-a', { type: 'meal', date: '2026-11-25', recipeId: recipe.id })
+  let state = store.withCatalog(store.read('group-a').state)
+  const pepper = shoppingItems(state, '2026-11-24', 2).find(item => item.id === 'pepper')
+  assert.equal(pepper.total, null)
+  assert.deepEqual(pepper.uses, [['2026-11-24', null], ['2026-11-25', null]])
+  store.write('group-a', { type: 'check', key: pepper.key, checked: true, start: '2026-11-24', days: 2 })
+  store.write('group-a', { type: 'removeChecked', start: '2026-11-24', days: 2 })
+  state = store.withCatalog(store.read('group-a').state)
+  assert.equal(shoppingItems(state, '2026-11-24', 2).some(item => item.id === 'pepper'), false)
+  moderation.editIngredient({ id: 'pepper', name: 'Zwarte peper', code: '', unit: 'tl' })
+  assert.equal(moderation.publicRecipes().find(item => item.id === recipe.id).amounts.pepper, 1)
+  store.db.close()
+})
+
+test('incompatible unit edits preserve numbers and invalid or overflowing edits roll back', () => {
+  const { store, moderation, seed } = setup()
+  const recipe = seed('group-a', { id: sourceId, name: 'Test', unit: 'g', group: 'Voorraadkast' })
+  moderation.editIngredient({ groupId: 'group-a', id: sourceId, name: 'Test', code: '', unit: 'tl' })
+  assert.equal(store.read('group-a').state.recipeEdits[recipe.id].amounts[sourceId], 2)
+  const before = store.read('group-a')
+  assert.throws(() => moderation.editIngredient({ groupId: 'group-a', id: sourceId, name: 'Test', code: '', unit: 'unknown' }))
+  assert.deepEqual(store.read('group-a'), before)
+  moderation.editIngredient({ groupId: 'group-a', id: sourceId, name: 'Test', code: '', unit: 'l' })
+  const current = store.read('group-a').state
+  current.recipeEdits[recipe.id].amounts[sourceId] = 20
+  store.db.prepare('UPDATE group_states SET data = ? WHERE id = ?').run(JSON.stringify(current), 'group-a')
+  const beforeOverflow = store.read('group-a')
+  assert.throws(() => moderation.editIngredient({ groupId: 'group-a', id: sourceId, name: 'Test', code: '', unit: 'ml' }), /te groot/)
+  assert.deepEqual(store.read('group-a'), beforeOverflow)
+  store.db.close()
+})
+
+test('publishing with a unit edit migrates private amounts before publishing', () => {
+  const { store, moderation, seed } = setup()
+  const recipe = seed()
+  moderation.publishTerm({ groupId: 'group-a', id: sourceId, kind: 'ingredient', unit: '' })
+  assert.equal(store.read('group-a').state.recipeEdits[recipe.id].amounts[sourceId], null)
+  assert.equal(store.publicTerms().ingredients.find(item => item.id === sourceId).unit, '')
+  store.db.close()
+})
+
+test('unitless ingredients merge while preserving null amounts and usable references', () => {
+  const { store, management, seed } = setup()
+  const source = { id: sourceId, name: 'Zout', unit: '', group: 'Voorraadkast' }
+  const target = { id: targetId, name: 'Zeezout', unit: '', group: 'Voorraadkast' }
+  const recipe = seed('group-a', { ...source, unit: 'g' }, { ...target, unit: 'g' })
+  // Change both units through the same management path used by administrators.
+  const moderation = createAuth(store, async () => {}).moderation
+  moderation.editIngredient({ id: sourceId, groupId: 'group-a', name: source.name, code: '', unit: '' })
+  moderation.editIngredient({ id: targetId, name: target.name, code: '', unit: '' })
+  management.merge({ id: sourceId, groupId: 'group-a', targetId })
+  const edited = store.read('group-a').state.recipeEdits[recipe.id]
+  assert.deepEqual(edited.amounts, { [targetId]: null })
+  assert.equal(edited.steps[0], `Bak {${targetId}} en {${targetId}}.`)
+  store.db.close()
+})
+
+test('backup restore validates null amounts against managed builtin units', () => {
+  const { store, moderation } = setup()
+  moderation.editIngredient({ id: 'pepper', name: 'Zwarte peper', code: '', unit: '' })
+  const recipe = structuredClone(moderation.publicRecipes().find(item => Object.hasOwn(item.amounts, 'pepper')))
+  recipe.id = 'private-copy'
+  store.write('group-a', { type: 'saveRecipe', recipe })
+  const state = store.read('group-a').state
+  store.write('group-a', { format: 'aan-tafel', version: 1, state }, true)
+  assert.equal(store.read('group-a').state.recipeEdits[recipe.id].amounts.pepper, null)
+  store.db.close()
+})

@@ -7,7 +7,7 @@ import type { FormEvent } from 'react'
 import type { Ingredient, Recipe } from '../domain/catalog'
 import { TermPicker } from './term-picker'
 import { Toast } from './toast'
-import { quantityInUnit } from '../domain/units'
+import { quantityInUnit, unitChoices } from '../domain/units'
 
 type ManagedAccount = { id: string; name: string; email: string; groupId: string; role: string; created: number | null; blocked: number; superuser: number; granted: number }
 type ManagedGroup = { id: string; name: string; members: number; created: number | null; blocked: number }
@@ -292,7 +292,7 @@ export function AdminPage({ accountId, groupId, openRecipe, revision }: { revisi
 }
 
 type TermRow = { id: string; name: string; kind: 'ingredient' | 'tag'; groupId?: string; groupName?: string; unit?: string; code?: string; builtin?: boolean; group?: string }
-type TermDraft = { name: string; code: string; group: string }
+type TermDraft = { name: string; code: string; group: string; unit: string }
 
 function TermManagement({ pending, published, categories, retiredIds, openCategories, busy, change }: {
   pending: PendingTerm[]; published: Ingredient[]; busy: boolean
@@ -311,7 +311,7 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
   const [suggesting, setSuggesting] = useState(false)
   const [notice, setNotice] = useState('')
   const keyFor = (term: TermRow) => (term.groupId ?? '') + '/' + term.id
-  const draftFor = (term: TermRow) => drafts[keyFor(term)] ?? { name: term.name, code: term.code ?? '', group: term.group ?? 'Overige ingrediënten' }
+  const draftFor = (term: TermRow) => drafts[keyFor(term)] ?? { name: term.name, code: term.code ?? '', group: term.group ?? 'Overige ingrediënten', unit: term.unit ?? '' }
   const payload = (term: TermRow) => ({ id: term.id, groupId: term.groupId, kind: term.kind, ...draftFor(term) })
   const publicRows: TermRow[] = [
     ...publicBaseTerms.ingredients.filter(term => !published.some(item => item.id === term.id) && !retiredIds.includes(term.id))
@@ -440,7 +440,7 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
         <input type="checkbox" aria-label={term.name + ' selecteren'} checked={selected.includes(key)} disabled={locked}
           onChange={event => setSelected(current => event.target.checked ? [...current, key] : current.filter(id => id !== key))}/>
         <div>
-          <small>{term.builtin ? 'Standaard' : term.groupName ?? 'Publiek'} · {term.unit ?? 'Kenmerk'}</small>
+          <small>{term.builtin ? 'Standaard' : term.groupName ?? 'Publiek'} · {term.unit === '' ? 'naar smaak' : term.unit ?? 'Kenmerk'}</small>
           <form className="form-row term-admin-fields" onSubmit={event => {
             event.preventDefault()
             const publish = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'publish'
@@ -450,6 +450,9 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
               disabled={locked} onChange={event => updateDraft(term, { name: event.target.value })}/></label>
             {term.kind === 'ingredient' && <label>Code<input maxLength={64} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={draft.code}
               disabled={locked} onChange={event => updateDraft(term, { code: event.target.value })}/></label>}
+            {term.kind === 'ingredient' && <label>Eenheid<select value={draft.unit} disabled={locked} onChange={event => updateDraft(term, { unit: event.target.value })}>
+              {unitChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}{choice.id ? ` (${choice.id})` : ''}</option>)}
+            </select></label>}
             {term.kind === 'ingredient' && <label className="ingredient-category-field">Categorie<select value={draft.group} disabled={locked} onChange={event => updateDraft(term, { group: event.target.value })}>
               {draft.group === '' && <option value="">Niet op boodschappenlijst</option>}
               {categories.map(category => <option key={category.name} value={category.name}>{category.name}</option>)}
@@ -461,6 +464,11 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
             </>}
             {term.groupId && <button className="button" value="publish" disabled={locked}>Publiek maken</button>}
           </form>
+          {term.kind === 'ingredient' && draft.unit !== term.unit && <p className="muted">{draft.unit === ''
+            ? 'Bestaande hoeveelheden vervallen. Dit ingrediënt wordt naar smaak gebruikt.'
+            : term.unit === '' ? 'Bestaande recepten krijgen 1 als hoeveelheid per portie. Controleer deze hoeveelheden.'
+            : quantityInUnit(1, term.unit ?? '', draft.unit) === undefined ? 'Deze eenheden zijn niet automatisch omrekenbaar. Het getal blijft gelijk; controleer de hoeveelheden in bestaande recepten.'
+            : 'Bestaande hoeveelheden worden omgerekend naar de nieuwe eenheid.'}</p>}
           {term.kind === 'ingredient' && <IngredientMerge source={term} busy={locked} change={change}
             options={[...publicRows, ...pending.filter(item => item.kind === 'ingredient' && item.groupId === term.groupId && !publicRows.some(publicTerm => publicTerm.id === item.id))]
               .filter(item => item.id !== term.id)}/>}
@@ -482,18 +490,19 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
 
 function IngredientMerge({ source, options, busy, change }: { source: TermRow; options: TermRow[]; busy: boolean; change: (route: string, body: Record<string, unknown>) => Promise<void> }) {
   const [target, setTarget] = useState<TermRow>()
-  const ratio = target && source.unit && target.unit ? quantityInUnit(1, source.unit, target.unit) : undefined
+  const noQuantity = source.unit === '' && target?.unit === ''
+  const ratio = noQuantity ? 1 : target && source.unit && target.unit ? quantityInUnit(1, source.unit, target.unit) : undefined
   return <details className="ingredient-merge">
     <summary>Controleer soortgelijk ingrediënt</summary>
     <div className="ingredient-merge-content">
       <p>Is dit hetzelfde ingrediënt onder een andere naam? Zoek het bestaande ingrediënt om {source.name} daarmee te vervangen.</p>
       <TermPicker label="Bestaand ingrediënt zoeken" options={options} maxLength={80} disabled={busy}
-        describe={item => `${item.unit} · ${item.groupId ? item.groupName : 'Publiek'}`}
+        describe={item => `${item.unit || 'naar smaak'} · ${item.groupId ? item.groupName : 'Publiek'}`}
         pick={setTarget}/>
       {target && <>
         <div className="ingredient-merge-preview"><strong>{source.name} → {target.name}</strong><p>{ratio === undefined
-          ? `De eenheden ${source.unit} en ${target.unit} zijn niet automatisch omrekenbaar. Kies een ander ingrediënt.`
-          : `1 ${source.unit} wordt ${new Intl.NumberFormat('nl-NL', { maximumFractionDigits: 6 }).format(ratio)} ${target.unit}${target.unit?.endsWith('.') ? '' : '.'} Recepten, stappen en vertalingen worden bijgewerkt. Bestaande hoeveelheden worden opgeteld.`}</p>
+          ? `De eenheden ${source.unit || 'geen eenheid'} en ${target.unit || 'geen eenheid'} zijn niet automatisch omrekenbaar. Kies een ander ingrediënt.`
+          : noQuantity ? 'Recepten, stappen en vertalingen worden bijgewerkt. Dit ingrediënt blijft naar smaak, zonder hoeveelheid.' : `1 ${source.unit} wordt ${new Intl.NumberFormat('nl-NL', { maximumFractionDigits: 6 }).format(ratio)} ${target.unit}${target.unit?.endsWith('.') ? '' : '.'} Recepten, stappen en vertalingen worden bijgewerkt. Bestaande hoeveelheden worden opgeteld.`}</p>
           <small>{source.groupId ? `Geldt voor privérecepten en inzendingen van ${source.groupName}.` : 'Geldt voor alle huishoudens en publieke recepten.'} Controleer na samenvoegen de afvinkstatus op je boodschappenlijst.</small></div>
         <button type="button" className="button" disabled={busy || ratio === undefined} onClick={() => {
           if (!window.confirm(`${source.name} vervangen door ${target.name}? Het oorspronkelijke ingrediënt verdwijnt en alle bijbehorende receptverwijzingen worden bijgewerkt. Dit kan niet via deze pagina worden teruggedraaid.`)) return

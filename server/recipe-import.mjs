@@ -13,17 +13,18 @@ function check(valid, message) {
 }
 
 export function importAction(body, state, publicTerms) {
-  const fields = ['title', 'subtitle', 'cuisine', 'description', 'minutes', 'servings', 'source', 'ingredients', 'steps', 'tags', 'nutrition']
+  const fields = ['title', 'subtitle', 'cuisine', 'description', 'minutes', 'servings', 'minimumServings', 'source', 'ingredients', 'steps', 'tags', 'nutrition']
   check(record(body) && Object.keys(body).every(key => fields.includes(key)), 'Stuur een receptobject met alleen de velden uit de instructie.')
   check(text(body.title, 100) && typeof body.subtitle === 'string' && body.subtitle.length <= 160 &&
     text(body.cuisine, 80) && text(body.description, 1600), 'Vul title, subtitle, cuisine en description in volgens de instructie.')
   check(Number.isInteger(body.minutes) && body.minutes >= 1 && body.minutes <= 600, 'minutes moet een geheel getal van 1 tot 600 zijn.')
   check(Number.isFinite(body.servings) && body.servings > 0 && body.servings <= 100, 'Geef servings op: het oorspronkelijke aantal porties, groter dan 0 en maximaal 100.')
+  check(body.minimumServings === undefined || (Number.isInteger(body.minimumServings) && body.minimumServings >= 1 && body.minimumServings <= 100), 'minimumServings moet een geheel getal van 1 tot 100 zijn; laat het weg voor vrij schaalbare recepten.')
   check(body.source === null || text(body.source, 2048), 'Geef source op als bronlink of null voor een eigen recept.')
   check(Array.isArray(body.ingredients) && body.ingredients.length >= 1 && body.ingredients.length <= 50, 'Geef 1 tot 50 ingrediënten op.')
   check(Array.isArray(body.steps) && body.steps.length >= 1 && body.steps.length <= 30 && body.steps.every(step => text(step, 600)), 'Geef 1 tot 30 bereidingsstappen van maximaal 600 tekens op.')
   check(Array.isArray(body.tags) && body.tags.length <= 20 && body.tags.every(tag => text(tag, 40)), 'Geef tags op als een lijst met maximaal 20 kenmerken; [] mag.')
-  const available = [...Object.values(ingredientById), ...Object.values(state.customIngredients ?? {}), ...publicTerms.ingredients]
+  const available = Object.values({ ...ingredientById, ...state.customIngredients, ...Object.fromEntries(publicTerms.ingredients.map(item => [item.id, item])) })
     .filter(item => !state.retiredIngredientIds?.includes(item.id))
   const knownTags = [...baseTags, ...Object.values(state.customTags ?? {}), ...publicTerms.tags]
   const terms = { ingredients: [], tags: [] }
@@ -32,13 +33,20 @@ export function importAction(body, state, publicTerms) {
   for (const entry of body.ingredients) {
     check(record(entry) && Object.keys(entry).every(key => ['key', 'name', 'amount', 'unit'].includes(key)) &&
       typeof entry.key === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(entry.key) && !keys.has(entry.key) &&
-      text(entry.name, 80) && isUnit(entry.unit) && Number.isFinite(entry.amount) && entry.amount > 0,
-    'Elk ingrediënt vereist een unieke key, name, positieve numerieke amount en toegestane unit.')
+      text(entry.name, 80) && typeof entry.unit === 'string' && isUnit(entry.unit) &&
+      (entry.unit === '' ? entry.amount === null || entry.amount === undefined : Number.isFinite(entry.amount) && entry.amount > 0),
+    'Elk ingrediënt vereist een unieke key, name en toegestane unit. Gebruik een positieve amount, of null/geen amount bij unit "" (naar smaak).')
     let ingredient = available.find(item => nameKey(item.name) === nameKey(entry.name))
     if (!ingredient) {
       ingredient = { id: 'ingredient-' + randomBytes(16).toString('hex'), name: entry.name.trim(), unit: entry.unit }
       terms.ingredients.push(ingredient)
       available.push(ingredient)
+    }
+    if (entry.unit === '' || ingredient.unit === '') {
+      check(entry.unit === ingredient.unit, `Ingrediënt ${entry.name} bestaat ${ingredient.unit ? 'met eenheid ' + ingredient.unit : 'zonder eenheid (naar smaak)'}. Gebruik dezelfde eenheid of pas het ingrediënt aan in beheer.`)
+      amounts[ingredient.id] = null
+      keys.set(entry.key, ingredient.id)
+      continue
     }
     const value = quantityInUnit(entry.amount / body.servings, entry.unit, ingredient.unit)
     check(value !== undefined, `Ingrediënt ${entry.name} bestaat met eenheid ${ingredient.unit}. Geef de hoeveelheid in die eenheid; vraag door als de omrekening onbekend is.`)
@@ -61,7 +69,7 @@ export function importAction(body, state, publicTerms) {
   }))
   return { type: 'saveRecipe', terms, recipe: {
     id: randomUUID(), title: body.title, subtitle: body.subtitle, cuisine: body.cuisine,
-    description: body.description, minutes: body.minutes, source: body.source, theme: 'green',
+    description: body.description, minutes: body.minutes, minimumServings: body.minimumServings, source: body.source, theme: 'green',
     amounts, steps, tags: body.tags, tagIds, ...(body.nutrition === undefined ? {} : { nutrition: body.nutrition }),
   } }
 }

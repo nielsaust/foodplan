@@ -143,6 +143,24 @@ zijn huishouden vervangen; een publiek ingrediënt in alle huishoudens en
 publicatieversies. Controleer na samenvoegen de afvinkstatus van boodschappen,
 vooral wanneer het doelingrediënt al in hetzelfde recept stond.
 
+In het ingrediëntenbeheer kun je ook de **Eenheid** wijzigen, afzonderlijk of via
+**Selectie opslaan**. Compatibele eenheden worden omgerekend in bestaande recepten
+en inzendingen. Bij niet-omrekenbare eenheden (bijvoorbeeld g naar tl) blijft het
+getal gelijk en moet je de hoeveelheden controleren. **Geen eenheid (naar smaak)**
+verwijdert bestaande hoeveelheden; deze ingrediënten schalen niet met porties en
+worden niet opgeteld op de boodschappenlijst. Terug naar een meetbare eenheid geeft
+bestaande recepten een beginhoeveelheid van 1 per portie. Bij een eenheidswijziging
+worden de boodschappenstatussen van dat ingrediënt gewist zodat je ze opnieuw kunt
+controleren.
+
+De receptimport-API accepteert hiervoor bijvoorbeeld
+`{"key":"zout","name":"Zout","unit":"","amount":null}`. Bij `unit: ""` mag
+`amount` ook ontbreken; een numerieke hoeveelheid wordt afgewezen. Het opgeslagen
+recept bevat `amounts[ingredientId] = null`. Bij een meetbare eenheid blijft een
+positieve numerieke hoeveelheid verplicht. De gegenereerde API-instructies leggen
+dit ook uit. Voor een bestaand ingrediënt moet de eenheid overeenkomen met de
+catalogus of automatisch omrekenbaar zijn.
+
 Onder **Beheer → Ingrediëntcategorieën**, ook bereikbaar via **Categorieën** in
 het ingrediëntenbeheer, kun je categorieën toevoegen en hernoemen. Bij verwijderen
 kies je een vervangende categorie; ingrediënten blijven behouden. **Overige
@@ -176,3 +194,22 @@ JSON-back-up van de planningsgegevens.
 Tests voor beoordelingen: `node --experimental-strip-types --test server/ratings.test.mjs`.
 
 Tests voor publieke toegang en afgeschermde huishoudgegevens: `node --experimental-strip-types --test server/public-access.test.mjs` (voer eerst `npm run build` uit voor de paginacontroles).
+
+### Recepten met een vaste bereidingsgrootte
+
+Vink in de recepteditor **Dit recept maak je in hele schotels of vaste hoeveelheden**
+aan en vul het aantal porties per bereiding in, bijvoorbeeld 4. De editor toont
+ingrediënten voor die hele bereiding. De portiekeuze wordt 4, 8, 12, enzovoort.
+De planning telt mee-eters en gekoppelde kliekdagen eerst op en rondt daarna naar
+boven af. De boodschappenlijst gebruikt dezelfde hoeveelheid; zonder mee-eters
+worden geen ingrediënten gerekend. Extra porties worden vermeld en kunnen als
+kliekdag worden ingepland.
+
+De recept- en import-API ondersteunen het optionele veld `minimumServings`:
+een geheel getal van 1 tot 100. Weglaten of 1 betekent vrij schaalbaar, zodat
+bestaande recepten blijven werken. Een hogere waarde is zowel minimum als
+stapgrootte. Bij import blijft `servings` het aantal porties van de aangeleverde
+ingrediënten: bijvoorbeeld `servings: 8, minimumServings: 4` voor ingrediënten
+voor twee schotels. Opgeslagen `amounts` en voedingswaarden blijven per portie.
+Het veld blijft behouden bij kopiëren, publiceren en back-ups. De gegenereerde
+AI-instructies leggen het onderscheid en het gebruik van meerdere schotels uit.

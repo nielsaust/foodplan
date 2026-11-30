@@ -62,20 +62,21 @@ export function createIngredientManagement(store) {
       const source = sourcePublic ? publicTerms[id] : household?.customIngredients?.[id]
       const target = !retired.has(targetId) ? publicTerms[targetId] ?? household?.customIngredients?.[targetId] : undefined
       if (!source || !target || (sourcePublic && !own(publicTerms, targetId))) throw new InputError('Kies een bestaand ingrediënt. Een publiek ingrediënt kan alleen worden vervangen door een publiek ingrediënt.')
-      const ratio = quantityInUnit(1, source.unit, target.unit)
+      const ratio = source.unit === '' && target.unit === '' ? 1 : quantityInUnit(1, source.unit, target.unit)
       if (ratio === undefined) throw new InputError(`Kan ${source.unit} niet automatisch omrekenen naar ${target.unit}. Kies een ingrediënt met dezelfde of een omrekenbare eenheid.`)
       let recipesChanged = 0
       function rewrite(recipe, ingredients, privateTags = {}) {
         if (!own(recipe.amounts, id)) return false
-        const sourceAmount = recipe.amounts[id] * ratio
-        const targetAmount = recipe.amounts[targetId] ?? 0
+        const sourceAmount = target.unit ? recipe.amounts[id] * ratio : 0
+        const targetAmount = target.unit ? recipe.amounts[targetId] ?? 0 : 0
         const total = sourceAmount + targetAmount
-        if (!Number.isFinite(total) || total <= 0 || total > 10000) throw new InputError('De samengevoegde hoeveelheid per portie is te groot.')
+        if (target.unit && (!Number.isFinite(total) || total <= 0 || total > 10000)) throw new InputError('De samengevoegde hoeveelheid per portie is te groot.')
         delete recipe.amounts[id]
-        recipe.amounts[targetId] = total
+        recipe.amounts[targetId] = target.unit ? total : null
         function step(text) {
           return text.replace(/\{([a-z0-9-]+)(?::(\d+(?:\.\d+)?))?\}/g, (match, key, fraction) => {
             if (key !== id && key !== targetId) return match
+            if (!target.unit) return '{' + targetId + '}'
             const part = key === id ? sourceAmount : targetAmount
             const factor = part / total * (fraction === undefined ? 1 : Number(fraction))
             const suffix = factor === 1 ? '' : ':' + factor.toFixed(15).replace(/0+$/, '').replace(/\.$/, '')
@@ -99,8 +100,8 @@ export function createIngredientManagement(store) {
           const key = JSON.parse(value)
           if (key[0] !== id) return value
           key[0] = targetId
-          if (Array.isArray(key[1])) key[1] = key[1].map(([date, amount]) => [date, amount * ratio])
-          else key[2] *= ratio
+          if (Array.isArray(key[1])) key[1] = key[1].map(([date, amount]) => [date, target.unit ? amount * ratio : null])
+          else key[2] = target.unit ? key[2] * ratio : null
           return JSON.stringify(key)
         } catch { return value }
       }
@@ -134,7 +135,41 @@ export function createIngredientManagement(store) {
       return { message: `${source.name} vervangen door ${target.name}. ${recipesChanged} receptversies bijgewerkt.` }
     })
   }
-  return { categories, retiredIds, requireCategory, merge,
+  function changeUnit(id, source, target, groupId) {
+    if (source === target) return
+    function rewrite(recipe) {
+      if (!own(recipe.amounts, id)) return false
+      const previous = recipe.amounts[id]
+      const value = target === '' ? null : previous === null ? 1 : quantityInUnit(previous, source, target) ?? previous
+      if (value !== null && (!Number.isFinite(value) || value <= 0 || value > 10000)) throw new InputError('De omgerekende hoeveelheid per portie is te groot.')
+      recipe.amounts[id] = value
+      return true
+    }
+    const keepKey = value => {
+      try { return JSON.parse(value)[0] !== id } catch { return true }
+    }
+    for (const { id: householdId, state } of groups()) {
+      if (groupId && householdId !== groupId) continue
+      let changed = false
+      for (const recipe of Object.values(state.recipeEdits ?? {})) if (rewrite(recipe)) changed = true
+      if (state.customIngredients?.[id]) { state.customIngredients[id].unit = target; changed = true }
+      const checked = state.checked.filter(keepKey)
+      const purchased = (state.purchased ?? []).filter(keepKey)
+      if (checked.length !== state.checked.length || purchased.length !== (state.purchased ?? []).length) changed = true
+      state.checked = checked
+      state.purchased = purchased
+      if (changed) saveGroup(householdId, state)
+    }
+    for (const row of db.prepare('SELECT id, group_id, recipe FROM recipe_publications').all()) {
+      if (groupId && row.group_id !== groupId) continue
+      const recipe = JSON.parse(row.recipe)
+      const changed = rewrite(recipe)
+      const snapshot = recipe.catalogSnapshot?.ingredients?.[id]
+      if (snapshot) snapshot.unit = target
+      if (changed || snapshot) db.prepare('UPDATE recipe_publications SET recipe = ? WHERE id = ?').run(JSON.stringify(recipe), row.id)
+    }
+  }
+  return { categories, retiredIds, requireCategory, merge, changeUnit,
     saveCategory({ name, previous }) {
       return store.transaction(() => {
         name = label(name)

@@ -95,7 +95,7 @@ export function createModeration(store) {
       for (let suffix = 2; codeTaken(code, id) || reserved.includes(code); suffix++) code = base + '-' + suffix
       return { code }
     },
-    editIngredient({ groupId, id, name, code, group }) {
+    editIngredient({ groupId, id, name, code, group, unit }) {
       store.transaction(() => {
         if (ingredientManagement.retiredIds().includes(id)) throw new InputError('Dit ingrediënt is inmiddels samengevoegd. Herlaad het ingrediëntenbeheer.')
         const published = db.prepare("SELECT data FROM public_terms WHERE id = ? AND kind = 'ingredient'").get(id)
@@ -105,8 +105,9 @@ export function createModeration(store) {
         const previous = published ? JSON.parse(published.data) : builtin ?? state?.customIngredients?.[id]
         if (!previous) throw new InputError('Dit ingrediënt bestaat niet meer.')
         if (typeof code !== 'string' || (code && codeTaken(code, id))) throw new InputError('Deze ingrediëntcode is al bezet of ongeldig.')
-        const term = validateTerm({ ...previous, name, code: code || undefined, ...(group === undefined ? {} : { group }) }, 'ingredient', true)
+        const term = validateTerm({ ...previous, name, code: code || undefined, ...(unit === undefined ? {} : { unit }), ...(group === undefined ? {} : { group }) }, 'ingredient', true)
         ingredientManagement.requireCategory(term.group)
+        ingredientManagement.changeUnit(id, previous.unit, term.unit, published || builtin ? undefined : groupId)
         if (published || builtin) {
           db.prepare("INSERT INTO public_terms VALUES (?, 'ingredient', ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data").run(id, JSON.stringify(term))
         }
@@ -117,7 +118,7 @@ export function createModeration(store) {
           const household = JSON.parse(row.data)
           const existing = household.customIngredients[id]
           if (existing) {
-            household.customIngredients[id] = { ...existing, name: term.name, code: term.code, group: term.group }
+            household.customIngredients[id] = { ...existing, name: term.name, code: term.code, group: term.group, unit: term.unit }
             update.run(JSON.stringify(household), row.id)
           }
         }
@@ -147,12 +148,12 @@ export function createModeration(store) {
       const ingredients = { ...ingredientById, ...Object.fromEntries(terms.ingredients.map(term => [term.id, term])) }
       const tags = Object.fromEntries([...baseTags, ...terms.tags].map(term => [term.id, term]))
       validateRecipe(recipe, ingredients, tags)
-      const { id, title, subtitle, cuisine, description, minutes, theme, image, imageAi, tagIds, amounts, steps, translations, source, nutrition } = recipe
+      const { id, title, subtitle, cuisine, description, minutes, minimumServings, theme, image, imageAi, tagIds, amounts, steps, translations, source, nutrition } = recipe
       const labels = tagIds ? tagIds.map(key => tags[key].name) : recipe.tags
       if (labels.some(name => !Object.values(tags).some(tag => nameKey(tag.name) === nameKey(name)))) {
         throw new InputError('Gebruik alleen publieke kenmerken.')
       }
-      const data = JSON.stringify({ id, title, subtitle, cuisine, description, minutes, theme, image, imageAi, tagIds, amounts, steps, translations, source, nutrition, tags: labels })
+      const data = JSON.stringify({ id, title, subtitle, cuisine, description, minutes, minimumServings, theme, image, imageAi, tagIds, amounts, steps, translations, source, nutrition, tags: labels })
       if (!db.prepare("UPDATE recipe_publications SET recipe = ? WHERE id = ? AND status = 'approved'").run(data, id).changes) {
         throw new InputError('Dit recept is niet meer publiek.')
       }
@@ -208,9 +209,9 @@ export function createModeration(store) {
         for (const recipe of additions) {
           if (ingredientManagement.retiredIds().some(id => Object.hasOwn(recipe.amounts ?? {}, id))) throw new InputError('Deze catalogus bevat een samengevoegd ingrediënt. Werk eerst de broncatalogus bij.')
           validateRecipe(recipe, ingredients, tags)
-          const { id, title, subtitle, cuisine, description, minutes, theme, image, imageAi, tagIds, amounts, steps, translations, source, nutrition } = recipe
+          const { id, title, subtitle, cuisine, description, minutes, minimumServings, theme, image, imageAi, tagIds, amounts, steps, translations, source, nutrition } = recipe
           const labels = tagIds ? tagIds.map(key => tags[key].name) : recipe.tags
-          insert.run(id, groupId, id, JSON.stringify({ id, title, subtitle, cuisine, description, minutes, theme, image, imageAi, tagIds, amounts, steps, translations, source, nutrition, tags: labels }), Date.now())
+          insert.run(id, groupId, id, JSON.stringify({ id, title, subtitle, cuisine, description, minutes, minimumServings, theme, image, imageAi, tagIds, amounts, steps, translations, source, nutrition, tags: labels }), Date.now())
         }
         return { message: additions.length + ' geïmporteerd, ' + (selected.length - additions.length) + ' overgeslagen (al aanwezig).' }
       })
@@ -226,7 +227,7 @@ export function createModeration(store) {
         WHERE NOT EXISTS (SELECT 1 FROM public_terms p WHERE p.id = t.key)
       `).all().map(({ data, ...row }) => ({ ...row, ...JSON.parse(data) }))
     },
-    publishTerm({ groupId, id, kind, name, code, group }) {
+    publishTerm({ groupId, id, kind, name, code, group, unit }) {
       return store.transaction(() => {
       if (typeof groupId !== 'string' || typeof id !== 'string' || !['ingredient', 'tag'].includes(kind)) {
         throw new InputError('Kies een ingrediënt of kenmerk.')
@@ -237,9 +238,10 @@ export function createModeration(store) {
       if (!Object.hasOwn(terms ?? {}, id)) throw new InputError('Deze term bestaat niet meer.')
       const term = validateTerm({ ...terms[id], name: name ?? terms[id].name,
         code: code === undefined ? terms[id].code : code === '' ? undefined : code,
-        ...(group === undefined ? {} : { group }) }, kind)
+        ...(group === undefined ? {} : { group }), ...(unit === undefined ? {} : { unit }) }, kind)
       if (kind === 'ingredient') ingredientManagement.requireCategory(term.group)
       if (term.code && codeTaken(term.code, id)) throw new InputError('Deze ingrediëntcode is al bezet.')
+      if (kind === 'ingredient') ingredientManagement.changeUnit(id, terms[id].unit, term.unit)
       if (!db.prepare('INSERT OR IGNORE INTO public_terms VALUES (?, ?, ?)').run(id, kind, JSON.stringify(term)).changes) {
         throw new InputError('Deze term is al gepubliceerd.')
       }

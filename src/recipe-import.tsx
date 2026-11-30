@@ -16,8 +16,7 @@ export function RecipeImport() {
   const instruction = link ? recipeImportInstructions(link.url, link.expiresAt) : ''
   return <section className="recipe-import">
     <div className="recipe-import-content">
-    <p className="recipe-import-intro">Gebruik een AI assistent met toegang tot een terminal of een tool om HTTP POST-verzoeken te versturen, bijvoorbeeld Codex of Claude Code met die toegang ingeschakeld. De assistent moet deze app ook kunnen bereiken. Alleen chatten of links lezen is niet voldoende. Vraag je assistent vooraf of die het recept rechtstreeks kan versturen.</p>
-    <p>Werk je met een lokale versie van deze app? Gebruik dan een assistent op dezelfde computer met netwerktoegang tot de app. Een assistent in de cloud kan jouw localhost-adres niet bereiken.</p>
+    <p className="recipe-import-intro">Laat een AI assistent, bijvoorbeeld Codex of Claude Code, een recept toevoegen. Geef je assistent de instructie hieronder, samen met een receptlink of omschrijving.</p>
     <ol className="recipe-import-steps">
       <li><strong>Kopieer de instructie</strong><span>Maak hieronder een tijdelijke instructie en kopieer die.</span></li>
       <li><strong>Geef je recept mee</strong><span>Plak de instructie bij je AI assistent, samen met een receptlink of omschrijving.</span></li>
