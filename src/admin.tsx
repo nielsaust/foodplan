@@ -1,7 +1,7 @@
 import { FileUpload } from './file-upload'
 import { pagePaths } from '../domain/navigation'
 import { Icon } from './visuals'
-import { nameKey, publicBaseTerms } from '../domain/terms'
+import { nameKey, publicBaseTerms, tagIcons } from '../domain/terms'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { Ingredient, Recipe } from '../domain/catalog'
@@ -15,11 +15,12 @@ type Publication = { id: string; title: string; groupName: string; status: 'pend
 type PendingTerm = { id: string; groupId: string; groupName: string; kind: 'ingredient' | 'tag'; name: string; units?: string[]; unit?: string; code?: string; group?: string }
 type IngredientCategory = { name: string; count: number }
 export type Review = { recipe: Recipe; ingredients: Record<string, Ingredient> }
-type Overview = { accounts: ManagedAccount[]; groups: ManagedGroup[]; publications: Publication[]; terms: PendingTerm[]; publicIngredients: Ingredient[]; categories: IngredientCategory[]; retiredIngredientIds: string[] }
+type Overview = { accounts: ManagedAccount[]; groups: ManagedGroup[]; publications: Publication[]; terms: PendingTerm[]; publicIngredients: Ingredient[]; publicTags: { id: string; name: string }[]; categories: IngredientCategory[]; retiredIngredientIds: string[] }
 const sections = {
   transfer: { title: 'Publieke recepten overzetten', description: 'Importeer of exporteer recepten via een JSON-bestand.' },
   publications: { title: 'Receptpublicaties', description: 'Beoordeel inzendingen en beheer gepubliceerde recepten.' },
-  terms: { title: 'Ingrediënten en kenmerken', description: 'Beheer publieke suggesties en beoordeel kenmerken.' },
+  terms: { title: 'Publieke ingrediënten', description: 'Beheer de ingrediëntsuggesties die gebruikers naar hun eigen recepten kunnen kopiëren.' },
+  tags: { title: 'Receptkenmerken', description: 'Kenmerken zijn receptlabels, zoals meal prep of pizza. Ze worden gebruikt om recepten te filteren.' },
   categories: { title: 'Ingrediëntcategorieën', description: 'Beheer de categorieën op de boodschappenlijst.' },
   accounts: { title: 'Accounts', description: 'Beheer gebruikers en beheerrechten.' },
   emails: { title: 'Accountmails', description: 'Bewerk Nederlandse mailteksten en bekijk een voorbeeld.' },
@@ -69,6 +70,7 @@ export function AdminPage({ accountId, groupId, openRecipe, revision }: { revisi
   const [accountFilter, setAccountFilter] = useState('')
   const [accountOrder, setAccountOrder] = useState('name')
   const [accountDescending, setAccountDescending] = useState(false)
+  const [creatingIngredient, setCreatingIngredient] = useState(false)
   const [inviteOpen, setInviteOpen] = useState(false)
   const [groupSearch, setGroupSearch] = useState('')
   const [transferTab, setTransferTab] = useState<'export' | 'import'>('export')
@@ -132,7 +134,7 @@ export function AdminPage({ accountId, groupId, openRecipe, revision }: { revisi
   const newTerms = overview?.terms?.length ?? 0
   const notifications: Partial<Record<Section, string>> = {
     publications: pending ? pending + ' te beoordelen' : undefined,
-    terms: newTerms ? newTerms + (newTerms === 1 ? ' nieuwe term' : ' nieuwe termen') : undefined,
+    tags: newTerms ? newTerms + (newTerms === 1 ? ' privékenmerk' : ' privékenmerken') : undefined,
   }
   return <>
     {section && <button className="button admin-back" disabled={busy} onClick={() => navigate()}>← Terug naar dashboard</button>}
@@ -141,6 +143,7 @@ export function AdminPage({ accountId, groupId, openRecipe, revision }: { revisi
       <h1 ref={heading} tabIndex={-1}>{section ? sections[section].title : 'Beheer'}</h1>
       {section !== 'accounts' && <p>{section ? sections[section].description : 'Beheer accounts, groepen en de openbare receptencatalogus.'}</p>}
     </div>
+    {section === 'terms' && <div className="admin-page-actions"><button className="button primary" disabled={busy} aria-expanded={creatingIngredient} onClick={() => setCreatingIngredient(value => !value)}>{creatingIngredient ? 'Annuleren' : 'Nieuw publiek ingrediënt'}</button></div>}
     {error && <p className="alert" role="alert">{error}</p>}
     <Toast message={message}/>
     {!section && <div className="admin-dashboard">
@@ -239,11 +242,13 @@ export function AdminPage({ accountId, groupId, openRecipe, revision }: { revisi
       {section === "emails" && <EmailManagement/>}
       <section className="panel people-panel" hidden={section !== "terms"}>
 
-        {section === 'terms' && <TermManagement pending={overview?.terms ?? []} published={overview?.publicIngredients ?? []}
+        {section === 'terms' && creatingIngredient && <NewPublicIngredient busy={busy} categories={overview?.categories ?? []} change={change} done={() => setCreatingIngredient(false)}/>}
+        {section === 'terms' && <TermManagement published={overview?.publicIngredients ?? []}
           categories={overview?.categories ?? []} retiredIds={overview?.retiredIngredientIds ?? []} openCategories={() => navigate('categories')}
           busy={busy} change={change}/>}
       </section>
-      {section === 'categories' && <section className="panel people-panel"><div className="form-row"><button className="button" onClick={() => navigate('terms')}>Ingrediënten en kenmerken</button><button className="button primary" aria-pressed="true">Categorieën</button></div>
+      {section === 'tags' && <TagManagement pending={overview?.terms ?? []} published={[...publicBaseTerms.tags, ...(overview?.publicTags ?? [])]} busy={busy} change={change}/>}
+      {section === 'categories' && <section className="panel people-panel"><div className="form-row"><button className="button" onClick={() => navigate('terms')}>Publieke ingrediënten</button><button className="button primary" aria-pressed="true">Categorieën</button></div>
         <CategoryManagement categories={overview?.categories ?? []} busy={busy} change={change}/></section>}
       {section === 'accounts' && <div className="admin-account-actions"><p>{sections.accounts.description}</p><button className="button primary" onClick={() => { setError(''); setMessage(''); setInviteOpen(true) }}><Icon name="plus"/> Superuser uitnodigen</button></div>}
       {inviteOpen && section === 'accounts' && <dialog ref={node => { if (node && !node.open) node.showModal() }} aria-labelledby="invite-superuser-title" onCancel={event => { if (event.target !== event.currentTarget) return; event.preventDefault(); if (!busy) setInviteOpen(false) }}>
@@ -294,12 +299,11 @@ export function AdminPage({ accountId, groupId, openRecipe, revision }: { revisi
 type TermRow = { id: string; name: string; kind: 'ingredient' | 'tag'; groupId?: string; groupName?: string; unit?: string; units?: string[]; code?: string; builtin?: boolean; group?: string }
 type TermDraft = { name: string; code: string; group: string; unit: string; units: string[] }
 
-function TermManagement({ pending, published, categories, retiredIds, openCategories, busy, change }: {
-  pending: PendingTerm[]; published: Ingredient[]; busy: boolean
+function TermManagement({ published, categories, retiredIds, openCategories, busy, change }: {
+  published: Ingredient[]; busy: boolean
   categories: IngredientCategory[]; retiredIds: string[]; openCategories: () => void
   change: (route: string, body: Record<string, unknown>) => Promise<boolean>
 }) {
-  const [scope, setScope] = useState<'pending' | 'public' | 'all'>(() => new URLSearchParams(window.location.search).get('scope') === 'all' ? 'all' : 'public')
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get('category') ?? undefined)
   const [bulkCategory, setBulkCategory] = useState('')
@@ -308,11 +312,10 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
   const [sort, setSort] = useState('name')
   const [unitFilter, setUnitFilter] = useState('*')
   const [compact, setCompact] = useState(false)
-  const [creating, setCreating] = useState(false)
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<string[]>([])
   const [drafts, setDrafts] = useState<Record<string, TermDraft>>({})
-  useEffect(() => { setDrafts({}) }, [pending, published])
+  useEffect(() => { setDrafts({}) }, [published])
   const [suggesting, setSuggesting] = useState(false)
   const [notice, setNotice] = useState('')
   const keyFor = (term: TermRow) => (term.groupId ?? '') + '/' + term.id
@@ -323,7 +326,7 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
       .map(term => ({ ...term, code: term.id, builtin: true, kind: 'ingredient' as const })),
     ...published.map(term => ({ ...term, builtin: publicBaseTerms.ingredients.some(item => item.id === term.id), kind: 'ingredient' as const })),
   ]
-  const rows: TermRow[] = (scope === 'pending' ? pending : scope === 'public' ? publicRows : [...publicRows, ...pending]).filter(term =>
+  const rows: TermRow[] = publicRows.filter(term =>
     (unitFilter === '*' || (term.units ?? [term.unit]).includes(unitFilter)) &&
     (!withoutCode || (term.kind === 'ingredient' && !(term.code ?? '').trim())) &&
     (categoryFilter === undefined || (term.kind === 'ingredient' && (term.group ?? 'Overige ingrediënten') === categoryFilter)) &&
@@ -366,26 +369,8 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
     setSuggesting(false)
   }
 
-  function switchScope(next: typeof scope) {
-    setScope(next)
-    setSearch('')
-    setCategoryFilter(undefined)
-    setWithoutCode(false)
-    setPage(0)
-    setSelected([])
-    setNotice('')
-  }
   return <>
-    <button className="button primary" disabled={locked} onClick={() => setCreating(value => !value)}>Nieuw publiek ingrediënt</button>
-    {creating && <NewPublicIngredient busy={locked} categories={categories} change={change} done={() => setCreating(false)}/>}
-    <div className="form-row">
-      <button className={'button' + (scope === 'pending' ? ' primary' : '')} aria-pressed={scope === 'pending'} disabled={locked}
-        onClick={() => switchScope('pending')}>Goed te keuren <span className="admin-badge">{pending.length}</span></button>
-      <button className={'button' + (scope === 'public' ? ' primary' : '')} aria-pressed={scope === 'public'} disabled={locked}
-        onClick={() => switchScope('public')}>Alle publieke ingrediënten</button>
-      <button className="button" disabled={locked} onClick={openCategories}>Categorieën</button>
-      {scope === 'all' && <button className="button primary" aria-pressed="true">Alle ingrediënten</button>}
-    </div>
+    <div className="form-row"><button className="button" disabled={locked} onClick={openCategories}>Categorieën beheren</button></div>
     <div className="form-row admin-bulk">
       <label>Per pagina<select value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); goToPage(0) }}>{[10, 20, 50, 100].map(size => <option key={size}>{size}</option>)}</select></label>
       <label>Sorteren<select value={sort} onChange={event => { setSort(event.target.value); goToPage(0) }}><option value="name">Naam A–Z</option><option value="name-desc">Naam Z–A</option><option value="group">Categorie</option><option value="code">Code</option></select></label>
@@ -419,8 +404,7 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
         onClick={() => void change('ingredients-save', { ingredients: picked.filter(term => term.kind === 'ingredient').map(payload) })}>Selectie opslaan</button>
       <button className="button" disabled={locked || !picked.some(term => term.kind === 'ingredient')}
         onClick={() => void suggest(picked.filter(term => term.kind === 'ingredient'))}>Engelse codes voorstellen</button>
-      {scope === 'pending' && <button className="button primary" disabled={locked}
-        onClick={() => void change('terms-publish', { terms: picked.map(payload) })}>Selectie publiek maken</button>}
+
     </div>}
     {!!picked.some(term => term.kind === 'ingredient') && <div className="form-row admin-bulk category-bulk">
       <label>Categorie voor selectie<select value={bulkCategory} disabled={locked} onChange={event => setBulkCategory(event.target.value)}>
@@ -435,24 +419,24 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
     <Toast message={notice}/>
     {!visible.length && <div className="term-empty" role="status">
       <span className="term-empty-icon"><Icon name={search.trim() || categoryFilter !== undefined || withoutCode ? 'search' : 'check'}/></span>
-      <strong>{search.trim() || categoryFilter !== undefined || withoutCode ? 'Geen resultaten gevonden' : scope === 'pending' ? 'Alles bijgewerkt' : 'Nog geen publieke ingrediënten'}</strong>
+      <strong>{search.trim() || categoryFilter !== undefined || withoutCode ? 'Geen resultaten gevonden' : 'Nog geen publieke ingrediënten'}</strong>
       {search.trim() || categoryFilter !== undefined || withoutCode ? <button className="button" disabled={locked} onClick={() => {
         setSearch('')
         setCategoryFilter(undefined)
         setWithoutCode(false)
         goToPage(0)
       }}>Wis filters</button>
-        : scope === 'pending' && <p>Er wachten geen ingrediënten of kenmerken op goedkeuring.</p>}
+        : <p>Voeg hierboven een publiek ingrediënt toe.</p>}
     </div>}
     {visible.map(term => {
       const key = keyFor(term)
       const draft = draftFor(term)
-      return <article className="admin-row term-admin-row" key={key}>
+      return <article className={'admin-row term-admin-row' + (compact ? ' is-compact' : '')} key={key}>
         <input type="checkbox" aria-label={term.name + ' selecteren'} checked={selected.includes(key)} disabled={locked}
           onChange={event => setSelected(current => event.target.checked ? [...current, key] : current.filter(id => id !== key))}/>
         <div>
-          <small>{term.builtin ? 'Standaard' : term.groupName ?? 'Publiek'} · {term.unit === '' ? 'naar smaak' : term.unit ?? 'Kenmerk'}</small>
-          {compact && <strong>{term.name} · {(term.units ?? [term.unit]).map(unit => unit || 'naar smaak').join(', ')}</strong>}
+          <small hidden={compact}>{term.builtin ? 'Standaard' : term.groupName ?? 'Publiek'} · {term.unit === '' ? 'naar smaak' : term.unit ?? 'Kenmerk'}</small>
+          {compact && <div className="compact-ingredient-row"><strong>{term.name}</strong><span>{(term.units ?? [term.unit]).map(unit => unit || 'naar smaak').join(', ')}<small>{term.group}</small></span></div>}
           <form hidden={compact} className="form-row term-admin-fields" onSubmit={event => {
             event.preventDefault()
             const publish = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'publish'
@@ -491,6 +475,41 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
       </span>)}
       <button className="icon-button" aria-label="Volgende pagina" disabled={locked || currentPage + 1 === pageCount} onClick={() => goToPage(currentPage + 1)}><Icon name="right"/></button>
     </div>}
+  </>
+}
+
+const iconLabels: Record<string, string> = { 'wheat-off': 'Glutenvrij', 'milk-off': 'Zonder melk', 'nut-off': 'Notenvrij', 'fish-off': 'Zonder vis', 'egg-off': 'Zonder ei', 'bean-off': 'Zonder bonen', vegan: 'Vegan', leaf: 'Blad', tag: 'Label' }
+function TagIconPicker({ initial, disabled }: { initial: string; disabled: boolean }) {
+  const [value, setValue] = useState(initial)
+  return <div className="tag-icon-picker"><span className="field-label">Icoon (optioneel)</span><input type="hidden" name="icon" value={value}/>
+    <details><summary aria-label="Icoon kiezen"><span>{value && <img className="tag-icon" src={'/lucide/' + value + '.svg'} alt=""/>}{iconLabels[value] ?? 'Geen icoon'}</span><Icon name="right" size={14}/></summary>
+      <div className="tag-icon-options" role="group" aria-label="Beschikbare iconen">{['', ...tagIcons].map(icon => <button key={icon} type="button" className="button" disabled={disabled} aria-pressed={value === icon} onClick={event => { setValue(icon); event.currentTarget.closest('details')?.removeAttribute('open') }}>
+        {icon && <img className="tag-icon" src={'/lucide/' + icon + '.svg'} alt=""/>}{iconLabels[icon] ?? 'Geen icoon'}
+      </button>)}</div>
+    </details></div>
+}
+
+function TagManagement({ pending, published, busy, change }: {
+  pending: PendingTerm[]; published: { id: string; name: string; icon?: string }[]; busy: boolean
+  change: (route: string, body: Record<string, unknown>) => Promise<boolean>
+}) {
+  const [creating, setCreating] = useState(false)
+  const [search, setSearch] = useState('')
+  const tags = [...new Map(published.map(tag => [tag.id, tag])).values()].filter(tag => nameKey(tag.name).includes(nameKey(search)))
+  const editor = (tag?: { id: string; name: string; icon?: string }) => <form className="form-row" onSubmit={async event => {
+    event.preventDefault()
+    const values = Object.fromEntries(new FormData(event.currentTarget))
+    if (await change('tag-save', { ...values, id: tag?.id })) setCreating(false)
+  }}><label>Naam (Nederlands)<input name="name" required maxLength={40} defaultValue={tag?.name}/></label>
+    <TagIconPicker initial={tag?.icon ?? ''} disabled={busy}/>
+    <button className="button" disabled={busy}>Opslaan</button></form>
+  return <>
+    <div className="admin-page-actions"><button className="button primary" disabled={busy} onClick={() => setCreating(value => !value)}>{creating ? 'Annuleren' : 'Nieuw publiek kenmerk'}</button></div>
+    <section className="panel people-panel"><p>Publieke suggesties voor receptlabels. Eigen kenmerken blijven onderdeel van het recept en hebben geen icoon.</p>
+      {creating && editor()}
+      <label>Zoeken<input type="search" value={search} onChange={event => setSearch(event.target.value)}/></label>
+      {tags.map(tag => <article className="admin-row" key={tag.id}>{editor(tag)}</article>)}
+    </section>
   </>
 }
 

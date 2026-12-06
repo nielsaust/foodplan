@@ -1,7 +1,7 @@
 import { FileUpload } from './file-upload'
 import { nutritionLabels, allergyTags, isAllergyTag } from '../domain/catalog'
 import type { NutritionValues } from '../domain/catalog'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { nameKey, ingredientCode } from '../domain/terms'
 import type { Tag, Terms } from '../domain/terms'
 import { unitChoices } from '../domain/units'
@@ -47,16 +47,18 @@ export function RecipeEditor({ recipe, busy, publicTerms, privateTerms, onSave, 
   const [unit, setUnit] = useState('choose')
   const [addingIngredient, setAddingIngredient] = useState(false)
   const [ingredientError, setIngredientError] = useState('')
-  const [stepFraction, setStepFraction] = useState('1')
+  const editorId = useId()
+  const [expandedAlternatives, setExpandedAlternatives] = useState<Record<string, boolean>>({})
+  const [stepInsertions, setStepInsertions] = useState<Record<number, { ingredient: string; fraction: string }>>({})
   const [newTags, setNewTags] = useState<Tag[]>(() => recipe.tagIds ? [] : [...new Map(recipe.tags.map(name => [nameKey(name), name])).values()]
-    .filter(name => ![...publicTerms.tags, ...privateTerms.tags].some(tag => nameKey(tag.name) === nameKey(name)))
+    .filter(name => ![...publicTerms.tags, ...(recipe.tagDetails ?? [])].some(tag => nameKey(tag.name) === nameKey(name)))
     .map(name => ({ id: createTermId('tag'), name })))
   const [selectedTags, setSelectedTags] = useState(() => recipe.tagIds ?? [...new Set(recipe.tags.flatMap(name => {
-    const tag = [...publicTerms.tags, ...privateTerms.tags, ...newTags].find(option => nameKey(option.name) === nameKey(name))
+    const tag = [...publicTerms.tags, ...(recipe.tagDetails ?? []), ...newTags].find(option => nameKey(option.name) === nameKey(name))
     return tag ? [tag.id] : []
   }))])
   const ingredients = Object.fromEntries([...publicTerms.ingredients, ...privateTerms.ingredients, ...Object.values(draft.ingredients)].map(item => [item.id, item]))
-  const tags = Object.fromEntries([...publicTerms.tags, ...privateTerms.tags, ...newTags].map(item => [item.id, item]))
+  const tags = Object.fromEntries([...publicTerms.tags, ...(recipe.tagDetails ?? []), ...newTags].map(item => [item.id, item]))
   const [originalCodes] = useState(() => {
     const entries = Object.values(draft.ingredients)
     const codes = new Map(entries.map(item => [item.id, item.id]))
@@ -196,10 +198,10 @@ export function RecipeEditor({ recipe, busy, publicTerms, privateTerms, onSave, 
     </fieldset>
     <h3>Ingrediënten voor {batchSize > 1 ? `${batchSize} porties (één schotel of bereiding)` : 'één portie'}</h3>
     {Object.entries(draft.amounts).map(([id, value]) => <div className="ingredient-edit" key={id}>
-      <label>Ingrediëntnaam<input required maxLength={80} value={ingredients[id].name} onChange={event => {
+      <div className="ingredient-name-field"><label htmlFor={editorId + id}>Ingrediëntnaam</label><span className="ingredient-name-group"><input id={editorId + id} required maxLength={80} value={ingredients[id].name} onChange={event => {
         const name = event.target.value
         setDraft(current => ({ ...current, ingredients: { ...current.ingredients, [id]: { ...current.ingredients[id], name, translations: { ...current.ingredients[id].translations, nl: { name } } } } }))
-      }}/></label>
+      }}/><button type="button" className={'button' + (expandedAlternatives[id] ? ' primary' : '')} aria-label={'Alternatief instellen voor ' + ingredients[id].name} aria-expanded={!!expandedAlternatives[id]} onClick={() => setExpandedAlternatives(current => ({ ...current, [id]: !current[id] }))}>of</button></span></div>
       {ingredients[id].unit ? <label>Hoeveelheid<input aria-label={'Hoeveelheid ' + ingredients[id].name} type="number" required min="0.000001" max={10000 * batchSize} step="any" value={value === null ? '' : value * batchSize || ''}
         onChange={event => setField('amounts', { ...draft.amounts, [id]: Number(event.target.value) / batchSize })}/></label> : <span>naar smaak</span>}
       <label>Eenheid<select value={ingredients[id].unit} onChange={event => {
@@ -207,12 +209,12 @@ export function RecipeEditor({ recipe, busy, publicTerms, privateTerms, onSave, 
         setDraft(current => ({ ...current, ingredients: { ...current.ingredients, [id]: { ...current.ingredients[id], unit } }, amounts: { ...current.amounts, [id]: unit ? current.amounts[id] ?? 1 : null } }))
       }}>{unitChoices.map(option => <option key={option.id} value={option.id}>{option.label}{ingredients[id].units?.includes(option.id) ? ' · aanbevolen' : ''}</option>)}</select></label>
       <small>Code: {codes.get(id)}</small>
-      <label>Of alternatief voor<select value={Object.entries(draft.ingredientChoices ?? {}).find(([, options]) => options.slice(1).includes(id))?.[0] ?? ''} onChange={event => {
+      {expandedAlternatives[id] && <label className="ingredient-alternative">Of alternatief voor<select value={Object.entries(draft.ingredientChoices ?? {}).find(([, options]) => options.slice(1).includes(id))?.[0] ?? ''} onChange={event => {
         const choices = Object.fromEntries(Object.entries(draft.ingredientChoices ?? {}).map(([key, options]) => [key, options.filter(option => option !== id)]).filter(([, options]) => (options as string[]).length > 1)) as Record<string, string[]>
         const key = event.target.value
         if (key) choices[key] = [...(choices[key] ?? [key]), id]
         setField('ingredientChoices', choices)
-      }}><option value="">Zelfstandig ingrediënt</option>{Object.keys(draft.amounts).filter(other => other !== id && !Object.values(draft.ingredientChoices ?? {}).some(options => options.slice(1).includes(other)) && !draft.ingredientChoices?.[id]).map(other => <option key={other} value={other}>{ingredients[other].name}</option>)}</select></label>
+      }}><option value="">Zelfstandig ingrediënt</option>{Object.keys(draft.amounts).filter(other => other !== id && !Object.values(draft.ingredientChoices ?? {}).some(options => options.slice(1).includes(other)) && !draft.ingredientChoices?.[id]).map(other => <option key={other} value={other}>{ingredients[other].name}</option>)}</select></label>}
       <button className="icon-button" type="button" aria-label={ingredients[id].name + ' verwijderen'} onClick={() => {
         const amounts = { ...draft.amounts }
         delete amounts[id]
@@ -241,23 +243,33 @@ export function RecipeEditor({ recipe, busy, publicTerms, privateTerms, onSave, 
     {addingIngredient && <p role="status">Ingrediëntcode maken…</p>}
     {ingredientError && <p role="status">{ingredientError}</p>}
     <h3>Bereiding</h3>
-    <label>Deel van de totale hoeveelheid<select value={stepFraction} onChange={event => setStepFraction(event.target.value)}><option value="1">Alles (100%)</option><option value="0.25">¼ (25%)</option><option value="0.3333333333333333">⅓ (33⅓%)</option><option value="0.5">½ (50%)</option></select></label>
     <small>Koppel een ingrediënt aan een stap om de hoeveelheid mee te laten schalen.</small>
     {steps.map((step, index) => <div className="step-edit" key={step.id}>
       <label>Stap {index + 1}<textarea required maxLength={600} rows={2} value={step.text}
         onChange={event => setSteps(current => current.map(item => item.id === step.id ? { ...item, text: event.target.value } : item))}/></label>
-      <div className="form-row">
-        <select aria-label={'Ingrediënt invoegen in stap ' + (index + 1)} value="" onChange={event => {
-          const id = event.target.value
-          const field = event.currentTarget.closest('.step-edit')?.querySelector('textarea')
-          const start = field?.selectionStart ?? step.text.length
-          const end = field?.selectionEnd ?? start
-          const text = step.text.slice(0, start) + '{' + codes.get(id) + (stepFraction === '1' ? '' : ':' + stepFraction) + '}' + step.text.slice(end)
-          setSteps(current => current.map(item => item.id === step.id ? { ...item, text } : item))
+      <div className="form-row step-insert-controls">
+        <select aria-label={'Ingrediënt invoegen in stap ' + (index + 1)} value={stepInsertions[step.id]?.ingredient ?? ''} onChange={event => {
+          const ingredient = event.target.value
+          setStepInsertions(current => ({ ...current, [step.id]: { ingredient, fraction: current[step.id]?.fraction ?? '1' } }))
         }}>
           <option value="" disabled>Ingrediënt invoegen…</option>
           {Object.keys(draft.amounts).map(id => <option key={id} value={id}>{ingredients[id].name}</option>)}
         </select>
+        <select aria-label={'Deel van de hoeveelheid in stap ' + (index + 1)} value={stepInsertions[step.id]?.fraction ?? '1'} onChange={event => {
+          const fraction = event.target.value
+          setStepInsertions(current => ({ ...current, [step.id]: { ingredient: current[step.id]?.ingredient ?? '', fraction } }))
+        }}><option value="1">Alles (100%)</option><option value="0.25">¼ (25%)</option><option value="0.3333333333333333">⅓ (33⅓%)</option><option value="0.5">½ (50%)</option></select>
+        <button type="button" className="button" disabled={!Object.hasOwn(draft.amounts, stepInsertions[step.id]?.ingredient ?? '')} onClick={event => {
+          const insertion = stepInsertions[step.id]
+          if (!insertion) return
+          const field = event.currentTarget.closest('.step-edit')?.querySelector('textarea')
+          const start = field?.selectionStart ?? step.text.length
+          const end = field?.selectionEnd ?? start
+          const token = '{' + codes.get(insertion.ingredient) + (insertion.fraction === '1' ? '' : ':' + insertion.fraction) + '}'
+          const text = step.text.slice(0, start) + token + step.text.slice(end)
+          setSteps(current => current.map(item => item.id === step.id ? { ...item, text } : item))
+          requestAnimationFrame(() => { field?.focus(); field?.setSelectionRange(start + token.length, start + token.length) })
+        }}>Invoegen</button>
         <button type="button" className="button text danger" disabled={steps.length === 1} onClick={() => setSteps(current => current.filter(item => item.id !== step.id))}>Verwijder stap</button>
       </div>
     </div>)}

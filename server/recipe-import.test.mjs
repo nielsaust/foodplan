@@ -73,8 +73,9 @@ test('imports keep recipe-local units and new tags are private', () => {
   const state = store.read('group-a').state
   assert.equal(state.recipeEdits[id].amounts.water, 0.15)
   assert.equal(state.recipeEdits[id].ingredients.water.unit, 'l')
-  assert.equal(state.recipeEdits[id].tagIds.length, 1)
-  assert.equal(Object.values(state.customTags)[0].name, 'Zelfgemaakt')
+  assert.equal(state.recipeEdits[id].tagDetails.length, 1)
+  assert.equal(state.recipeEdits[id].tagDetails[0].name, 'Zelfgemaakt')
+  assert.equal(state.customTags, undefined)
   assert.equal(store.publicTerms().tags.length, 0)
   store.db.close()
 })

@@ -242,8 +242,8 @@ textarea:focus-visible { outline: 3px solid #82a867; outline-offset: -3px; }
 .recipe-editor > .button { justify-self: start; }
 .editor-fields > label:first-child, .editor-add > label { flex: 1; }
 .ingredient-edit { display: grid; grid-template-columns: minmax(0, 2fr) minmax(80px, 1fr) minmax(0, 1.5fr) 40px; gap: 10px; align-items: end; padding: 14px; border: 1px solid var(--line); border-radius: 10px; font-size: .89rem; }
-.ingredient-edit > small { grid-column: 1; overflow-wrap: anywhere; }
-.ingredient-edit > label:nth-last-child(2) { grid-column: 2 / 4; }
+.ingredient-edit > small { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.ingredient-edit > .ingredient-alternative { grid-column: 1 / -1; }
 .ingredient-edit > .icon-button { grid-column: 4; grid-row: 1; }
 .ingredient-edit input, .ingredient-edit select { width: 100%; min-width: 0; }
 .term-admin-fields[hidden] { display: none; }
@@ -253,11 +253,11 @@ textarea:focus-visible { outline: 3px solid #82a867; outline-offset: -3px; }
 .term-admin-fields fieldset label { flex: 0 1 170px; }
 @media (max-width: 600px) {
   .ingredient-edit { grid-template-columns: minmax(0, 1fr) 90px 36px; }
-  .ingredient-edit > label:first-child { grid-column: 1 / 3; }
+  .ingredient-edit > :first-child { grid-column: 1 / 3; }
   .ingredient-edit > label:nth-child(2) { grid-column: 2; grid-row: 2; }
   .ingredient-edit > label:nth-child(3) { grid-column: 1; grid-row: 2; }
   .ingredient-edit > small { grid-column: 1 / -1; }
-  .ingredient-edit > label:nth-last-child(2) { grid-column: 1 / -1; }
+  .ingredient-edit > .ingredient-alternative { grid-column: 1 / -1; }
   .ingredient-edit > .icon-button { grid-column: 3; }
 }
 .step-edit { padding: 9px 0; border-bottom: 1px solid var(--line); }
@@ -1008,3 +1008,33 @@ button.rating-score { cursor: default; }
 .portion-switch input[type=checkbox]:focus-visible { outline: 3px solid var(--green); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .portion-switch input[type=checkbox], .portion-switch input[type=checkbox]::before { transition: none; } }
 @media (forced-colors: active) { .portion-switch input[type=checkbox] { appearance: auto; } .portion-switch input[type=checkbox]::before { display: none; } }
+
+.admin-page-actions { margin: -4px 0 20px; }
+.ingredient-name-group { display: flex; align-items: stretch; }
+.ingredient-name-group input { border-top-right-radius: 0; border-bottom-right-radius: 0; flex: 1; }
+.ingredient-name-group .button { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; flex: none; }
+.step-insert-controls select:first-child { flex: 2 1 200px; }
+.step-insert-controls select:nth-child(2) { flex: 1 1 130px; min-width: 120px; }
+.step-insert-controls .danger { flex-basis: 100%; text-align: left; }
+.day-planned > .day-ingredient-choices { flex: 1 1 100% !important; display: grid; gap: 12px; min-width: 0 !important; }
+.day-planned > .day-ingredient-choices:empty { display: none; }
+.day-ingredient-choices select { width: 100%; }
+.leftover-instructions-editor { display: grid; gap: 8px; margin: 14px 0; }
+.leftover-instructions-editor .button { justify-self: start; }
+.leftover-instructions { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.compact-ingredient-row { display:flex; align-items:center; justify-content:space-between; gap:16px; width:100%; }
+.compact-ingredient-row > span { text-align:right; color:var(--muted); }
+.compact-ingredient-row small, .chosen-ingredient { display:block; }
+.term-admin-row > div { min-width:0; width:100%; }
+
+.tag-icon { width:22px; height:22px; }
+
+.term-admin-row.is-compact > input[type="checkbox"] { align-self:center; margin:0; }
+.tag-icon-picker { flex:1 1 190px; min-width:0; }
+.field-label { display:block; font-size:.85rem; font-weight:700; margin-bottom:4px; }
+.tag-icon-picker summary { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 12px; border:1px solid var(--line); border-radius:8px; cursor:pointer; background:var(--paper); }
+.tag-icon-picker summary > span { display:flex; align-items:center; gap:8px; }
+.tag-icon-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:6px; padding:10px 0; }
+.tag-icon-options button { display:flex; align-items:center; gap:8px; }
+.tag-icon-options [aria-pressed="true"] { background:var(--pale); }

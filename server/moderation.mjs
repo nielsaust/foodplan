@@ -1,3 +1,4 @@
+import { embedTags } from './recipe-tags.mjs'
 import { embedIngredients, migrateRecipeIngredients } from './recipe-ingredients.mjs'
 import { randomUUID } from 'node:crypto'
 import { ingredientById, recipes } from '../domain/catalog.ts'
@@ -20,7 +21,7 @@ export function createModeration(store) {
   `)
   const ingredientManagement = createIngredientManagement(store)
   function canonicalTags(recipe) {
-    if (!recipe.tagIds) return recipe.tags
+    if (recipe.tagDetails || !recipe.tagIds) return recipe.tags
     const terms = new Map([...baseTags, ...store.publicTerms().tags].map(term => [term.id, term.name]))
     return recipe.tagIds.map((id, index) => terms.get(id) ?? recipe.tags[index])
   }
@@ -65,6 +66,15 @@ export function createModeration(store) {
 
   return {
     ingredientManagement,
+    saveTag(body) {
+      const builtin = baseTags.find(tag => tag.id === body.id)
+      const id = body.id || 'tag-' + randomUUID().replaceAll('-', '')
+      const candidate = { ...body, id: builtin ? 'tag-' + '0'.repeat(32) : id }
+      const term = { ...validateTerm(candidate, 'tag'), id }
+      if (body.id && !builtin && !db.prepare("SELECT 1 FROM public_terms WHERE id = ? AND kind = 'tag'").get(id)) throw new InputError('Kenmerk bestaat niet.')
+      db.prepare("INSERT INTO public_terms VALUES (?, 'tag', ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data").run(id, JSON.stringify(term))
+      return { message: 'Publiek kenmerk opgeslagen.' }
+    },
     assignCategory({ ingredients, group }) {
       if (!Array.isArray(ingredients) || !ingredients.length || ingredients.length > 20 || ingredients.some(item => !item || typeof item.id !== 'string' || (item.groupId !== undefined && typeof item.groupId !== 'string'))) throw new InputError('Selecteer één tot twintig ingrediënten.')
       ingredientManagement.requireCategory(group)
@@ -121,7 +131,16 @@ export function createModeration(store) {
     editPublic(recipe, additions = {}) {
       return store.transaction(() => {
       if (!recipe?.ingredients && ingredientManagement.retiredIds().some(id => Object.hasOwn(recipe?.amounts ?? {}, id))) throw new InputError('Een ingrediënt is inmiddels samengevoegd. Herlaad het recept en kies het bestaande ingrediënt.')
-      for (const [kind, entries] of [['ingredient', recipe.ingredients ? [] : additions.ingredients ?? []], ['tag', additions.tags ?? []]]) {
+      const localTags = Object.fromEntries([...baseTags, ...store.publicTerms().tags, ...(recipe.tagDetails ?? [])].map(tag => [tag.id, tag]))
+      for (const entry of additions.tags ?? []) {
+        const tag = validateTerm(entry, 'tag')
+        localTags[tag.id] = { ...tag, icon: undefined }
+      }
+      if (recipe.tagIds) {
+        if (!recipe.tagIds.every(id => Object.hasOwn(localTags, id))) throw new InputError('Onbekend kenmerk.')
+        recipe = embedTags({ ...recipe, tagDetails: undefined, tags: recipe.tagIds.map(id => localTags[id].name) }, localTags, store.publicTerms().tags)
+      }
+      for (const [kind, entries] of [['ingredient', recipe.ingredients ? [] : additions.ingredients ?? []]]) {
         if (!Array.isArray(entries) || entries.length > 200) throw new InputError('Ongeldige ingrediënten of kenmerken.')
         for (const entry of entries) {
           const term = validateTerm(entry, kind)
@@ -134,12 +153,12 @@ export function createModeration(store) {
       const ingredients = { ...ingredientById, ...Object.fromEntries(terms.ingredients.map(term => [term.id, term])) }
       const tags = Object.fromEntries([...baseTags, ...terms.tags].map(term => [term.id, term]))
       validateRecipe(recipe, ingredients, tags)
-      const { id, title, subtitle, cuisine, description, minutes, minimumServings, theme, image, imageAi, tagIds, ingredients: embeddedIngredients, ingredientChoices, amounts, steps, translations, source, nutrition } = recipe
+      const { id, title, subtitle, cuisine, description, minutes, minimumServings, theme, image, imageAi, tagIds, tagDetails, ingredients: embeddedIngredients, ingredientChoices, amounts, steps, translations, source, nutrition } = recipe
       const labels = tagIds ? tagIds.map(key => tags[key].name) : recipe.tags
-      if (labels.some(name => !Object.values(tags).some(tag => nameKey(tag.name) === nameKey(name)))) {
+      if (!recipe.tagDetails && labels.some(name => !Object.values(tags).some(tag => nameKey(tag.name) === nameKey(name)))) {
         throw new InputError('Gebruik alleen publieke kenmerken.')
       }
-      const data = JSON.stringify({ id, title, subtitle, cuisine, description, minutes, minimumServings, theme, image, imageAi, tagIds, ingredients: embeddedIngredients ?? embedIngredients(recipe, ingredients).ingredients, ingredientChoices, amounts, steps, translations, source, nutrition, tags: labels })
+      const data = JSON.stringify({ id, title, subtitle, cuisine, description, minutes, minimumServings, theme, image, imageAi, tagIds, tagDetails, ingredients: embeddedIngredients ?? embedIngredients(recipe, ingredients).ingredients, ingredientChoices, amounts, steps, translations, source, nutrition, tags: labels })
       if (!db.prepare("UPDATE recipe_publications SET recipe = ? WHERE id = ? AND status = 'approved'").run(data, id).changes) {
         throw new InputError('Dit recept is niet meer publiek.')
       }
@@ -195,38 +214,15 @@ export function createModeration(store) {
         for (const recipe of additions) {
           if (!recipe.ingredients && ingredientManagement.retiredIds().some(id => Object.hasOwn(recipe.amounts ?? {}, id))) throw new InputError('Deze catalogus bevat een samengevoegd ingrediënt. Werk eerst de broncatalogus bij.')
           validateRecipe(recipe, ingredients, tags)
-          const { id, title, subtitle, cuisine, description, minutes, minimumServings, theme, image, imageAi, tagIds, ingredients: embeddedIngredients, ingredientChoices, amounts, steps, translations, source, nutrition } = recipe
+          const { id, title, subtitle, cuisine, description, minutes, minimumServings, theme, image, imageAi, tagIds, tagDetails, ingredients: embeddedIngredients, ingredientChoices, amounts, steps, translations, source, nutrition } = recipe
           const labels = tagIds ? tagIds.map(key => tags[key].name) : recipe.tags
-          insert.run(id, groupId, id, JSON.stringify({ id, title, subtitle, cuisine, description, minutes, minimumServings, theme, image, imageAi, tagIds, ingredients: embeddedIngredients ?? embedIngredients(recipe, ingredients).ingredients, ingredientChoices, amounts, steps, translations, source, nutrition, tags: labels }), Date.now())
+          insert.run(id, groupId, id, JSON.stringify({ id, title, subtitle, cuisine, description, minutes, minimumServings, theme, image, imageAi, tagIds, tagDetails, ingredients: embeddedIngredients ?? embedIngredients(recipe, ingredients).ingredients, ingredientChoices, amounts, steps, translations, source, nutrition, tags: labels }), Date.now())
         }
         return { message: additions.length + ' geïmporteerd, ' + (selected.length - additions.length) + ' overgeslagen (al aanwezig).' }
       })
     },
-    pendingTerms() {
-      return db.prepare(`
-        SELECT 'tag' AS kind, t.key AS id, t.value AS data, g.id AS groupId, json_extract(g.data, '$.household.name') AS groupName
-        FROM group_states g, json_each(g.data, '$.customTags') t
-        WHERE NOT EXISTS (SELECT 1 FROM public_terms p WHERE p.id = t.key)
-      `).all().map(({ data, ...row }) => ({ ...row, ...JSON.parse(data) }))
-    },
-    publishTerm({ groupId, id, kind, name, code, group, unit }) {
-      return store.transaction(() => {
-      if (typeof groupId !== 'string' || typeof id !== 'string' || kind !== 'tag') {
-        throw new InputError('Kies een ingrediënt of kenmerk.')
-      }
-      const row = db.prepare('SELECT data FROM group_states WHERE id = ?').get(groupId)
-      const state = row && JSON.parse(row.data)
-      const terms = state?.customTags
-      if (!Object.hasOwn(terms ?? {}, id)) throw new InputError('Deze term bestaat niet meer.')
-      const term = validateTerm({ ...terms[id], name: name ?? terms[id].name,
-        code: code === undefined ? terms[id].code : code === '' ? undefined : code,
-        ...(group === undefined ? {} : { group }), ...(unit === undefined ? {} : { unit }) }, kind)
-      if (term.code && codeTaken(term.code, id)) throw new InputError('Deze ingrediëntcode is al bezet.')
-      if (!db.prepare('INSERT OR IGNORE INTO public_terms VALUES (?, ?, ?)').run(id, kind, JSON.stringify(term)).changes) {
-        throw new InputError('Deze term is al gepubliceerd.')
-      }
-      })
-    },
+    pendingTerms() { return [] },
+    publishTerm() { throw new InputError('Privékenmerken horen bij het recept. Maak publieke kenmerken aan in beheer.') },
     copy(groupId, { id, copyId }) {
       const row = typeof id === 'string' && db.prepare("SELECT recipe, status FROM recipe_publications WHERE id = ? AND status IN ('approved', 'archived')").get(id)
       const planned = store.read(groupId).state.meals.some(meal => meal.recipeId === id)
@@ -287,7 +283,7 @@ export function createModeration(store) {
         const missingTags = recipe.tagIds
           ? recipe.tagIds.some(key => !publicTags.some(tag => tag.id === key))
           : recipe.tags.some(name => !publicTags.some(tag => nameKey(tag.name) === nameKey(name)))
-        if (missingIngredients || missingTags) {
+        if (missingIngredients) {
           throw new InputError('Publiceer eerst de privé-ingrediënten en kenmerken van dit recept. Koppel oude kenmerken zo nodig opnieuw in de recepteditor.')
         }
       }

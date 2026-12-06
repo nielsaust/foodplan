@@ -1,9 +1,10 @@
+import { embedTags } from './recipe-tags.mjs'
 import { embedIngredients, migrateHouseholdIngredients, migrateRecipeIngredients } from './recipe-ingredients.mjs'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { ingredientById, recipes, nutritionLabels } from '../domain/catalog.ts'
-import { baseTags, emptyTerms, nameKey } from '../domain/terms.ts'
+import { baseTags, emptyTerms, nameKey, tagIcons } from '../domain/terms.ts'
 import { isUnit } from '../domain/units.ts'
 import { addDays, datesFrom, diners, canScheduleRecipe, householdRecipes, purchaseKey, shoppingItems, today, weekStart } from '../domain/planning.ts'
 
@@ -46,10 +47,10 @@ export function validateTerm(term, kind, allowBuiltin = false) {
   const ingredient = kind === 'ingredient'
   const builtin = ingredient && allowBuiltin && Object.hasOwn(ingredientById, term?.id) ? ingredientById[term.id] : undefined
   requireInput(record(term) && typeof term.id === 'string' && (builtin || new RegExp('^' + kind + '-[a-f0-9]{32}$').test(term.id)) &&
-    nameOk(term.name, ingredient ? 80 : 40) && localized(term.translations, { name: value => nameOk(value, ingredient ? 80 : 40) }) && (!ingredient || ((term.group === undefined || (typeof term.group === 'string' && term.group.length <= 80)) && typeof term.unit === 'string' && isUnit(term.unit) && ingredientMetadataOk(term))))
+    (!term.icon || (!ingredient && tagIcons.includes(term.icon))) && nameOk(term.name, ingredient ? 80 : 40) && localized(term.translations, { name: value => nameOk(value, ingredient ? 80 : 40) }) && (!ingredient || ((term.group === undefined || (typeof term.group === 'string' && term.group.length <= 80)) && typeof term.unit === 'string' && isUnit(term.unit) && ingredientMetadataOk(term))))
   return ingredient
     ? { id: term.id, name: term.name.trim(), unit: term.unit, units: term.units ?? [term.unit], code: term.code, group: term.group?.trim() ?? builtin?.group ?? 'Overige ingrediënten', shelfDays: builtin?.shelfDays ?? term.shelfDays, translations: { ...term.translations, nl: { name: term.name.trim() } } }
-    : { id: term.id, name: term.name.trim(), translations: term.translations }
+    : { id: term.id, name: term.name.trim(), icon: term.icon || undefined, translations: { ...term.translations, nl: { name: term.name.trim() } } }
 }
 
 function readTerms(value, kind) {
@@ -66,7 +67,7 @@ function prepareTerms(state, recipe, additions, publicTerms) {
   const customIngredients = { ...state.customIngredients }
   const customTags = { ...state.customTags }
   const availableIngredients = { ...ingredientById, ...customIngredients, ...Object.fromEntries(publicTerms.ingredients.map(item => [item.id, item])) }
-  const availableTags = { ...baseTagById, ...customTags, ...Object.fromEntries(publicTerms.tags.map(item => [item.id, item])) }
+  const availableTags = { ...baseTagById, ...customTags, ...Object.fromEntries((recipe.tagDetails ?? []).map(tag => [tag.id, tag])), ...Object.fromEntries(publicTerms.tags.map(item => [item.id, item])) }
   requireInput(record(additions) && Array.isArray(additions.ingredients) && additions.ingredients.length <= 50 &&
     Array.isArray(additions.tags) && additions.tags.length <= 20)
   for (const entry of additions.ingredients) {
@@ -86,12 +87,8 @@ function prepareTerms(state, recipe, additions, publicTerms) {
     availableTags[term.id] = term
   }
   validateRecipe(recipe, availableIngredients, availableTags)
-  for (const id of recipe.tagIds ?? []) {
-    if (!Object.hasOwn(baseTagById, id)) customTags[id] = availableTags[id]
-  }
-  state.customTags = customTags
   const embedded = embedIngredients(recipe, availableIngredients)
-  return recipe.tagIds ? { ...embedded, tags: recipe.tagIds.map(id => availableTags[id].name) } : embedded
+  return embedTags({ ...embedded, tagDetails: undefined, tags: recipe.tagIds ? recipe.tagIds.map(id => availableTags[id].name) : recipe.tags }, availableTags, [...publicTerms.tags, ...(recipe.tagDetails ?? []).filter(tag => tag.icon)])
 }
 
 function validSource(source) {
@@ -104,6 +101,7 @@ function validSource(source) {
 }
 
 export function validateRecipe(recipe, ingredients = ingredientById, tags = baseTagById) {
+  if (recipe?.tagDetails !== undefined) requireInput(Array.isArray(recipe.tagDetails) && recipe.tagDetails.length <= 20 && recipe.tagDetails.every(tag => record(tag) && idOk(tag.id) && nameOk(tag.name, 40) && (!tag.icon || tagIcons.includes(tag.icon)) && localized(tag.translations, { name: value => nameOk(value, 40) })))
   if (recipe?.ingredients !== undefined) {
     requireInput(record(recipe.ingredients) && Object.keys(recipe.ingredients).length <= 50 && Object.keys(recipe.ingredients).length === Object.keys(recipe.amounts ?? {}).length)
     for (const [id, item] of Object.entries(recipe.ingredients)) {
@@ -186,6 +184,7 @@ function importState(backup, publicRecipes, publicIngredients) {
   requireInput(Array.isArray(meals) && meals.every(meal =>
     record(meal) && dateOk(meal.date) && (meal.recipeId === '' ? nameOk(meal.text, 160) : idOk(meal.recipeId) && Object.hasOwn(catalog, meal.recipeId) && meal.text === undefined)
   ) && unique(meals, meal => meal.date))
+  requireInput(meals.every(meal => meal.leftoverInstructions === undefined || (meal.leftoverOf !== undefined && typeof meal.leftoverInstructions === 'string' && meal.leftoverInstructions.length <= 1600)))
   for (const meal of meals) if (meal.ingredientSelections !== undefined) validateSelections(catalog[meal.recipeId], meal.ingredientSelections)
   requireInput(meals.every(meal => meal.leftoverOf === undefined || (dateOk(meal.leftoverOf) && [1, 2, 3].some(days => addDays(meal.leftoverOf, days) === meal.date) && meals.some(source => source.date === meal.leftoverOf && !source.leftoverOf && source.recipeId === meal.recipeId))))
   requireInput(record(attendance) && Object.entries(attendance).every(([date, ids]) =>
@@ -248,9 +247,9 @@ function apply(state, action, publicTerms = emptyTerms) {
     case 'saveRecipe': {
       const recipe = prepareTerms(state, action.recipe, action.terms ?? emptyTerms, publicTerms)
       requireInput(!recipes.some(starter => starter.id === recipe.id) || Object.hasOwn(state.recipeEdits ?? {}, recipe.id))
-      const { imageAi, image, id, title, subtitle, cuisine, description, minutes, minimumServings, theme, tags, tagIds, ingredients, ingredientChoices, amounts, steps, translations, source, nutrition } = recipe
+      const { imageAi, image, id, title, subtitle, cuisine, description, minutes, minimumServings, theme, tags, tagIds, tagDetails, ingredients, ingredientChoices, amounts, steps, translations, source, nutrition } = recipe
       state.recipeEdits = { ...state.recipeEdits, [id]: {
-        id, imageAi, image, tagIds, ingredients, ingredientChoices, translations, nutrition, title: title.trim(), subtitle: subtitle.trim(), cuisine: cuisine.trim(),
+        id, imageAi, image, tagIds, tagDetails, ingredients, ingredientChoices, translations, nutrition, title: title.trim(), subtitle: subtitle.trim(), cuisine: cuisine.trim(),
         description: description.trim(), source: source?.trim() ?? source, minutes, minimumServings, theme,
         tags: [...new Set(tags.map(tag => tag.trim()))], amounts, steps: steps.map(step => step.trim()),
       } }
@@ -282,6 +281,13 @@ function apply(state, action, publicTerms = emptyTerms) {
       meal.date = action.to
       break
     }
+    case 'leftoverInstructions': {
+      requireInput(dateOk(action.date) && typeof action.instructions === 'string' && action.instructions.length <= 1600)
+      const meal = state.meals.find(item => item.date === action.date && item.leftoverOf)
+      requireInput(meal)
+      meal.leftoverInstructions = action.instructions.trim() || undefined
+      break
+    }
     case 'ingredientSelections': {
       requireInput(dateOk(action.date))
       const meal = state.meals.find(item => item.date === action.date && !item.leftoverOf)
@@ -296,10 +302,11 @@ function apply(state, action, publicTerms = emptyTerms) {
         requireInput(dateOk(action.leftoverOf) && [1, 2, 3].some(days => addDays(action.leftoverOf, days) === action.date) && source?.recipeId === action.recipeId && action.text === undefined)
       }
       requireInput(dateOk(action.date) && (action.text !== undefined ? nameOk(action.text, 160) && action.recipeId === null : action.recipeId === null || (idOk(action.recipeId) && canScheduleRecipe(state, action.recipeId))))
+      requireInput(action.leftoverInstructions === undefined || (action.leftoverOf !== undefined && typeof action.leftoverInstructions === 'string' && action.leftoverInstructions.length <= 1600))
       if (action.ingredientSelections !== undefined) validateSelections(householdRecipes(state)[action.recipeId], action.ingredientSelections)
       state.meals = state.meals.filter(item => item.date !== action.date && item.leftoverOf !== action.date)
       if (action.text !== undefined) state.meals.push({ date: action.date, recipeId: '', text: action.text.trim() })
-      else if (action.recipeId) state.meals.push({ date: action.date, recipeId: action.recipeId, ingredientSelections: action.ingredientSelections, ...(action.leftoverOf ? { leftoverOf: action.leftoverOf } : {}) })
+      else if (action.recipeId) state.meals.push({ date: action.date, recipeId: action.recipeId, ingredientSelections: action.ingredientSelections, ...(action.leftoverOf ? { leftoverOf: action.leftoverOf, leftoverInstructions: action.leftoverInstructions?.trim() || undefined } : {}) })
       break
     case 'copyWeek': {
       requireInput(dateOk(action.from) && weekStart(action.from) === action.from)

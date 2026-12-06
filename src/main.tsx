@@ -245,12 +245,17 @@ function Settings({ busy, error, restore, clearDatabase, close }: {
   </Dialog>
 }
 
-function RecipeArt({ recipe }: { recipe: Recipe }) {
-  return recipe.image ? <span className="recipe-image"><img className="recipe-photo" src={recipe.image} alt="" loading="lazy"/>{recipe.imageAi && <span className="image-ai-tag" tabIndex={0} aria-label="Door AI gemaakt of aangepast" title="Door AI gemaakt of aangepast"><span aria-hidden="true">✧</span><span className="image-ai-text">Door AI gemaakt of aangepast</span></span>}</span> : <svg className="recipe-placeholder" viewBox="0 0 120 80" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+function RecipeArt({ recipe, compact = false }: { recipe: Recipe; compact?: boolean }) {
+  return recipe.image ? <span className="recipe-image"><img className="recipe-photo" src={recipe.image} alt="" loading="lazy"/>{recipe.imageAi && !compact && <span className="image-ai-tag" tabIndex={0} aria-label="Door AI gemaakt of aangepast" title="Door AI gemaakt of aangepast"><span aria-hidden="true">✧</span><span className="image-ai-text">Door AI gemaakt of aangepast</span></span>}</span> : <svg className="recipe-placeholder" viewBox="0 0 120 80" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
     <circle cx="60" cy="40" r="28"/>
     <circle cx="60" cy="40" r="19"/>
     <path d="M19 20v40m-6-40v12a6 6 0 0 0 12 0V20m77 40V20c-7 5-9 14-9 22h9"/>
   </svg>
+}
+
+function RecipeTag({ recipe, name }: { recipe: Recipe; name: string }) {
+  const icon = recipe.tagDetails?.find(tag => tag.name === name)?.icon
+  return <>{icon && <img className="tag-icon" src={'/lucide/' + icon + '.svg'} alt=""/>}{name}</>
 }
 
 function Nutrition({ recipe }: { recipe: Recipe }) {
@@ -318,7 +323,7 @@ function RecipeDetail({ recipe, privateRecipe, date, state, save, close, busy, e
   privateRecipe?: boolean; recipe: Recipe; date?: string; state: State; save: (action: Action) => Promise<boolean>; close: () => void; busy: boolean; edit?: () => void; copy?: () => void; publish?: () => Promise<void>; remove?: () => Promise<void>; publicRemove?: (status: string) => Promise<void>; archived?: boolean; canPlan: boolean; ingredients: Record<string, Ingredient>; unitSystem: UnitSystem
 }) {
   ingredients = recipeIngredients(recipe, ingredients)
-  const [selections, setSelections] = useState<Record<string, string>>(() => state.meals.find(meal => meal.date === date)?.ingredientSelections ?? {})
+  const selections = state.meals.find(meal => meal.date === date && meal.recipeId === recipe.id)?.ingredientSelections ?? {}
   const [publicationMessage, setPublicationMessage] = useState('')
   const [publishing, setPublishing] = useState(false)
   const [deletingPublic, setDeletingPublic] = useState(false)
@@ -396,7 +401,7 @@ function RecipeDetail({ recipe, privateRecipe, date, state, save, close, busy, e
     <p>{recipe.description}</p>
     {recipe.source === null && <p className="fine-print">Origineel recept</p>}
     {recipe.source && <p className="fine-print">Bron: <a href={recipe.source} target="_blank" rel="noreferrer">{new URL(recipe.source).hostname}</a></p>}
-    <div className="tags">{recipe.tags.map(tag => <span className={isAllergyTag(tag) ? "allergy-tag" : undefined} key={tag}>{tag}</span>)}</div>
+    <div className="tags">{recipe.tags.map(tag => <span className={isAllergyTag(tag) ? "allergy-tag" : undefined} key={tag}><RecipeTag recipe={recipe} name={tag}/></span>)}</div>
     <div className="portion-bar">
       <div><strong>Hoeveelheden</strong><small>{fixed ? `Per ${minimum} porties · minimaal één hele schotel of bereiding` : date ? 'Start met de porties van de mee-eters' : 'Het basisrecept is voor één persoon'}</small>
         {fixed && <small>{scale / minimum} × de basisbereiding van {minimum} porties</small>}
@@ -417,12 +422,11 @@ function RecipeDetail({ recipe, privateRecipe, date, state, save, close, busy, e
 
     <p className="print-portions">Voor {amount(scale, scale === 1 ? "portie" : "porties")}</p>
     <div className="recipe-columns"><section className="recipe-ingredients"><h3>Ingrediënten</h3>
-    <ul className="ingredients">{ingredientOptions(recipe).map(([key, options]) => <li key={key}>{options.length === 1 ? <><span>{ingredients[key].name}</span><strong>{ingredientAmount(recipe.amounts[key] === null ? null : recipe.amounts[key]! * scale, ingredients[key].unit, unitSystem)}</strong></> : <span>{options.map(id => describeOne(id)).join(' of ')}
-      {options.length > 1 && canPlan && <label>Keuze (optioneel)<select disabled={busy} value={selections[key] ?? ''} onChange={async event => {
-        const next = { ...selections }; if (event.target.value) next[key] = event.target.value; else delete next[key]
-        if (!date || await save({ type: 'ingredientSelections', date, selections: next })) setSelections(next)
-      }}><option value="">Nog kiezen · alle opties bewaren</option>{options.map(id => <option key={id} value={id}>{ingredients[id].name}</option>)}</select></label>}
-    </span>}</li>)}</ul>
+    <ul className="ingredients">{ingredientOptions(recipe).map(([key, options]) => {
+      const chosen = selections[key]
+      const id = chosen && options.includes(chosen) ? chosen : options.length === 1 ? options[0] : undefined
+      return <li key={key}>{id ? <><span>{ingredients[id].name}</span><strong>{ingredientAmount(recipe.amounts[id] === null ? null : recipe.amounts[id]! * scale, ingredients[id].unit, unitSystem)}</strong></> : <span>{options.map(option => describeOne(option)).join(' of ')}</span>}</li>
+    })}</ul>
     </section><section className="recipe-preparation"><div className="steps-heading">
       <h3>Stap voor stap</h3>
       <button className="button" onClick={() => setCooking(0)}>Kookmodus</button>
@@ -518,7 +522,7 @@ function RecipeGrid({ recipes, onOpen, disabled, onAdd, collectionBadge, private
       </button>}
       {recipes.map(recipe => <article key={recipe.id} className="recipe-card"><button type="button" className="recipe-open" disabled={disabled} onClick={() => onOpen(recipe)}>
         <div className="recipe-art"><RecipeArt recipe={recipe}/><span className="time-pill"><Icon name="clock" size={14}/>{recipe.minutes} min {collectionBadge?.(recipe.id)}</span></div>
-        <div className="recipe-body"><small>{recipe.cuisine}</small><h3>{recipe.title}</h3><p>{recipe.subtitle}</p><Nutrition recipe={recipe}/><div className="tags"><>{[...recipe.tags.filter(isAllergyTag), ...recipe.tags.filter(tag => !isAllergyTag(tag)).slice(0, 2)].map(tag => <span className={isAllergyTag(tag) ? "allergy-tag" : undefined} key={tag}>{tag}</span>)}</><Icon name="arrow" size={18}/></div></div>
+        <div className="recipe-body"><small>{recipe.cuisine}</small><h3>{recipe.title}</h3><p>{recipe.subtitle}</p><Nutrition recipe={recipe}/><div className="tags"><>{[...recipe.tags.filter(isAllergyTag), ...recipe.tags.filter(tag => !isAllergyTag(tag)).slice(0, 2)].map(tag => <span className={isAllergyTag(tag) ? "allergy-tag" : undefined} key={tag}><RecipeTag recipe={recipe} name={tag}/></span>)}</><Icon name="arrow" size={18}/></div></div>
       </button><RecipeRating id={recipe.id} privateRecipe={privateRecipe}/></article>)}
     </div>
     {!recipes.length && <p className="empty">Geen recepten gevonden.</p>}
@@ -533,24 +537,26 @@ function DayMealPicker({ date, state, recipes, busy, save, openRecipe, beforeDon
   const [editing, setEditing] = useState(!meal)
   const [mode, setMode] = useState(meal?.leftoverOf ? 'leftover' : meal?.text ? 'text' : 'recipe')
   const [text, setText] = useState(meal?.text ?? '')
+  const [leftoverInstructions, setLeftoverInstructions] = useState(meal?.leftoverInstructions ?? '')
   useEffect(() => {
     beforeDone.current = async () => {
+      if (meal?.leftoverOf && leftoverInstructions.trim() !== (meal.leftoverInstructions ?? '')) return save({ type: 'leftoverInstructions', date, instructions: leftoverInstructions })
       if (mode !== 'text' || !editing || !text.trim() || text.trim() === meal?.text) return true
       return save({ type: 'meal', date, recipeId: null, text: text.trim() })
     }
     return () => { beforeDone.current = null }
-  }, [beforeDone, mode, editing, text, meal?.text, date, save])
+  }, [beforeDone, mode, editing, text, meal?.text, meal?.leftoverOf, meal?.leftoverInstructions, leftoverInstructions, date, save])
   async function choose(recipeId: string | null, text?: string) {
     if (await save({ type: 'meal', date, recipeId, ...(text === undefined ? {} : { text }) })) setEditing(recipeId === null && text === undefined)
   }
   return <section className="day-dinner">
     <h3>Avondeten</h3>
     <div className="day-planned">
-      {currentRecipe && <div className="day-planned-photo"><RecipeArt recipe={currentRecipe}/></div>}
+      {currentRecipe && <div className="day-planned-photo"><RecipeArt recipe={currentRecipe} compact/></div>}
       <div>
         <small>{meal?.leftoverOf ? 'Kliek · Opwarmen' : meal ? 'Gepland' : 'Nog niets gepland'}</small>
         <strong>{meal?.text ?? currentRecipe?.title ?? 'Wat eten we deze dag?'}</strong>
-        {currentRecipe && (meal?.leftoverOf ? <><small>Warm het gerecht van {formatShort(meal.leftoverOf)} op.</small><button className="button text" onClick={() => openRecipe(currentRecipe, meal.leftoverOf)}>Open origineel recept</button></> : <small>{currentRecipe.minutes} min · {currentRecipe.cuisine}</small>)}
+        {currentRecipe && (meal?.leftoverOf ? <><small className="leftover-instructions">{meal.leftoverInstructions || `Warm het gerecht van ${formatShort(meal.leftoverOf)} op.`}</small><button className="button text" onClick={async () => { if (!beforeDone.current || await beforeDone.current()) openRecipe(currentRecipe, meal.leftoverOf) }}>Open origineel recept</button></> : <small>{currentRecipe.minutes} min · {currentRecipe.cuisine}</small>)}
       </div>
       {meal && <div className="day-planned-actions">
         <button className="button" disabled={busy} aria-expanded={editing} onClick={() => {
@@ -559,14 +565,21 @@ function DayMealPicker({ date, state, recipes, busy, save, openRecipe, beforeDon
         }}>{editing ? 'Sluiten' : 'Wijzigen'}</button>
         <button className="icon-button" disabled={busy} aria-label="Planning verwijderen" title="Planning verwijderen" onClick={() => void choose(null)}><Icon name="close"/></button>
       </div>}
+      <div className="day-ingredient-choices">{currentRecipe && meal && !meal.leftoverOf && Object.entries(currentRecipe.ingredientChoices ?? {}).map(([key, options]) => <label key={key}>{options.map(id => recipeIngredients(currentRecipe, householdIngredients(state))[id].name).join(' of ')} (optioneel)<select disabled={busy} value={meal.ingredientSelections?.[key] ?? ''} onChange={event => {
+      const selections = { ...meal.ingredientSelections }; if (event.target.value) selections[key] = event.target.value; else delete selections[key]
+      void save({ type: 'ingredientSelections', date, selections })
+    }}><option value="">Nog geen keuze</option>{options.map(id => <option key={id} value={id}>{recipeIngredients(currentRecipe, householdIngredients(state))[id].name}</option>)}</select></label>)}
+      </div>
     </div>
+    {(meal?.leftoverOf || ((editing || !meal) && mode === 'leftover')) && <div className="leftover-instructions-editor">
+      <label>Instructies voor deze kliekdag (optioneel)<textarea rows={3} maxLength={1600} disabled={busy} value={leftoverInstructions} placeholder="Bijv. verwarm 10 minuten in de oven op 180 °C." onChange={event => setLeftoverInstructions(event.target.value)}/></label>
+      <small>Zonder instructies tonen we de standaardtekst om het gerecht op te warmen.</small>
+      {meal?.leftoverOf && <button className="button" disabled={busy || leftoverInstructions.trim() === (meal.leftoverInstructions ?? '')} onClick={() => void save({ type: 'leftoverInstructions', date, instructions: leftoverInstructions })}>Instructies opslaan</button>}
+    </div>}
     {currentRecipe && !meal?.leftoverOf && (currentRecipe.minimumServings ?? 1) > 1 && <p className="fine-print">
       {amount(requestedPortions(state, date), 'porties')} nodig, inclusief kliekdagen · {amount(cookingPortions(state, date), 'porties')} bereiden in veelvouden van {currentRecipe.minimumServings}.
     </p>}
-    {currentRecipe && meal && !meal.leftoverOf && Object.entries(currentRecipe.ingredientChoices ?? {}).map(([key, options]) => <label key={key}>Ingrediëntkeuze (optioneel)<select disabled={busy} value={meal.ingredientSelections?.[key] ?? ''} onChange={event => {
-      const selections = { ...meal.ingredientSelections }; if (event.target.value) selections[key] = event.target.value; else delete selections[key]
-      void save({ type: 'ingredientSelections', date, selections })
-    }}><option value="">{options.map(id => recipeIngredients(currentRecipe, householdIngredients(state))[id].name).join(' of ')}</option>{options.map(id => <option key={id} value={id}>{recipeIngredients(currentRecipe, householdIngredients(state))[id].name}</option>)}</select></label>)}
+
     {(editing || !meal) && <div className="day-meal-editor">
       <div className="day-meal-modes" role="group" aria-label="Soort avondplanning">
         <button className={'button' + (mode === 'recipe' ? ' primary' : '')} aria-pressed={mode === 'recipe'} onClick={() => setMode('recipe')}>Recept kiezen</button>
@@ -576,7 +589,7 @@ function DayMealPicker({ date, state, recipes, busy, save, openRecipe, beforeDon
       {mode === 'recipe' ? <MealRecipePicker privateIds={Object.keys(state.recipeEdits ?? {})} recipes={recipes} busy={busy} choose={recipeId => void choose(recipeId)}/>
         : mode === 'leftover' ? <div className="leftover-options"><p>Kies een kookdag uit de afgelopen drie dagen. De extra porties worden op die dag meegerekend.</p>
           {state.meals.filter(item => !item.leftoverOf && !item.text && [1, 2, 3].some(days => addDays(item.date, days) === date) && householdRecipes(state)[item.recipeId]).sort((a, b) => b.date.localeCompare(a.date)).map(item => <button className="recipe-card leftover-card" key={item.date} disabled={busy} onClick={async () => {
-            if (await save({ type: 'meal', date, recipeId: item.recipeId, leftoverOf: item.date })) setEditing(false)
+            if (await save({ type: 'meal', date, recipeId: item.recipeId, leftoverOf: item.date, leftoverInstructions })) setEditing(false)
           }}><span className="leftover-day-banner">{addDays(item.date, 1) === date ? 'Gisteren' : addDays(item.date, 2) === date ? 'Eergisteren' : '3 dagen geleden'}</span><div className="leftover-image"><RecipeArt recipe={householdRecipes(state)[item.recipeId]}/></div><div className="recipe-body"><h3>{householdRecipes(state)[item.recipeId].title}</h3></div></button>)}
           {!state.meals.some(item => !item.leftoverOf && !item.text && [1, 2, 3].some(days => addDays(item.date, days) === date)) && <p>Geen geschikte kookdagen gevonden.</p>}
         </div> : <form className="day-text-form" onSubmit={event => {
@@ -611,7 +624,7 @@ function MealRecipePicker({ recipes, privateIds, busy, choose }: {
       <TermPicker label="Zoek op receptnaam" options={matchingTags.map(recipe => ({ ...recipe, name: recipe.title }))}
         maxLength={120} search={search} onSearch={setSearch} expanded={expanded} disabled={busy}
         describe={recipe => <span className="recipe-result-meta">{recipe.minutes} min {collectionBadge(recipe.id)}</span>} pick={recipe => choose(recipe.id)}
-        thumbnail={recipe => <span className="recipe-thumb"><RecipeArt recipe={recipe}/></span>}/>
+        thumbnail={recipe => <span className="recipe-thumb"><RecipeArt recipe={recipe} compact/></span>}/>
       <button type="button" className={'icon-button filter-button' + (active.length ? ' filter-active' : '')}
         aria-label={active.length ? 'Filter op kenmerken, ' + active.length + ' actief' : 'Filter op kenmerken'}
         onClick={() => setFilterOpen(true)}>
@@ -977,6 +990,9 @@ function App({ account, onExpired }: { account: Account; onExpired: () => void }
     }
     setModal(undefined)
   }
+  const finishDay = async () => {
+    if (!busy && (!dayBeforeDone.current || await dayBeforeDone.current())) close()
+  }
   const openDay = (date: string) => setModal({ kind: 'day', date })
   const [addMethod, setAddMethod] = useState<'manual' | 'ai'>('manual')
   const newRecipe = () => { setAddMethod('manual'); setCatalogScope('private'); setModal({ kind: 'edit', isNew: true, recipe: {
@@ -1109,7 +1125,7 @@ function App({ account, onExpired }: { account: Account; onExpired: () => void }
     </footer>
     {profileOpen && state && <Profile diet={diet} setDiet={setDiet} unitSystem={unitSystem} setUnitSystem={setUnitSystem} account={account} person={state.people.find(person => person.id === account.personId)} close={() => setProfileOpen(false)}/>}
     {settingsOpen && <Settings busy={busy} error={error} restore={restore} clearDatabase={() => save({ type: 'clearDatabase' })} close={() => { setError(''); setSettingsOpen(false) }}/>}
-    {state && modal && <Dialog key={modal.kind} desktopFullscreen={modal.kind === 'recipe' && modal.desktopFullscreen} toggleFullscreen={modal.kind === 'recipe' && !modal.leftoverOf ? () => showRecipe({ ...modal, desktopFullscreen: !modal.desktopFullscreen }) : undefined} printable={modal.kind === "recipe" && !modal.leftoverOf} fullscreen={modal.kind === "edit" || modal.kind === "day" || (modal.kind === "recipe" && !!modal.leftoverOf)} title={modal.kind === 'recipe' ? selectedRecipe?.title ?? 'Recept' : modal.kind === 'edit' ? (modal.isNew ? 'Recept toevoegen' : 'Recept aanpassen') : formatLong(modal.date)} close={close}>
+    {state && modal && <Dialog key={modal.kind} desktopFullscreen={modal.kind === 'recipe' && modal.desktopFullscreen} toggleFullscreen={modal.kind === 'recipe' && !modal.leftoverOf ? () => showRecipe({ ...modal, desktopFullscreen: !modal.desktopFullscreen }) : undefined} printable={modal.kind === "recipe" && !modal.leftoverOf} fullscreen={modal.kind === "edit" || modal.kind === "day" || (modal.kind === "recipe" && !!modal.leftoverOf)} title={modal.kind === 'recipe' ? selectedRecipe?.title ?? 'Recept' : modal.kind === 'edit' ? (modal.isNew ? 'Recept toevoegen' : 'Recept aanpassen') : formatLong(modal.date)} close={modal.kind === 'day' ? () => { void finishDay() } : close}>
       {error && <p className="alert" role="alert">{error}</p>}
       {modal.kind === 'recipe' && !selectedRecipe && <p role="status">Dit recept is niet beschikbaar of je hebt er geen toegang toe.</p>}
       {modal.kind === 'recipe' && modal.leftoverOf && selectedRecipe && <>
@@ -1117,8 +1133,8 @@ function App({ account, onExpired }: { account: Account; onExpired: () => void }
         <p className="recipe-meta">{selectedRecipe.cuisine}</p>
         <Nutrition recipe={selectedRecipe}/>
         <p>{selectedRecipe.description}</p>
-        <div className="tags">{selectedRecipe.tags.map(tag => <span className={isAllergyTag(tag) ? 'allergy-tag' : undefined} key={tag}>{tag}</span>)}</div>
-        <div className="leftover-reference"><strong>Kliek · Opwarmen</strong><p>Warm het gerecht van {formatLong(modal.leftoverOf)} op.</p><button className="button primary" onClick={() => openRecipe(selectedRecipe, modal.leftoverOf)}><Icon name="book"/> Open origineel recept</button></div>
+        <div className="tags">{selectedRecipe.tags.map(tag => <span className={isAllergyTag(tag) ? 'allergy-tag' : undefined} key={tag}><RecipeTag recipe={selectedRecipe} name={tag}/></span>)}</div>
+        <div className="leftover-reference"><strong>Kliek · Opwarmen</strong><p className="leftover-instructions">{state.meals.find(meal => meal.date === modal.date && meal.leftoverOf === modal.leftoverOf)?.leftoverInstructions || `Warm het gerecht van ${formatLong(modal.leftoverOf)} op.`}</p><button className="button primary" onClick={() => openRecipe(selectedRecipe, modal.leftoverOf)}><Icon name="book"/> Open origineel recept</button></div>
       </>}
       {modal.kind === 'recipe' && !modal.leftoverOf && selectedRecipe && <RecipeDetail key={selectedRecipe.id} privateRecipe={isPrivate} recipe={selectedRecipe} unitSystem={unitSystem} ingredients={modal.reviewIngredients ?? ((modal.publicRecipe || !catalog[modal.id]) ? Object.fromEntries(publicTerms.ingredients.map(item => [item.id, item])) : householdIngredients(state))}
         archived={archived} canPlan={isPrivate || isPublished} date={modal.date} state={state} save={save} close={close} busy={busy || savingPublic}
@@ -1194,7 +1210,7 @@ function App({ account, onExpired }: { account: Account; onExpired: () => void }
           <label>Verplaatsen naar<input type="date" name="destination" required/></label>
           <button className="button" disabled={busy}>Maaltijd verplaatsen</button>
         </form></details>}
-        <div className="day-done"><button className="button primary" disabled={busy} onClick={async () => { if (!dayBeforeDone.current || await dayBeforeDone.current()) close() }}>Klaar <Icon name="check" size={17}/></button></div>
+        <div className="day-done"><button className="button primary" disabled={busy} onClick={() => { void finishDay() }}>Klaar <Icon name="check" size={17}/></button></div>
       </div>}
     </Dialog>}
   </RatingContext.Provider>

@@ -1,3 +1,4 @@
+import { embedTags } from './recipe-tags.mjs'
 import { nameKey } from '../domain/terms.ts'
 import { ingredientById } from '../domain/catalog.ts'
 
@@ -11,7 +12,7 @@ export function embedIngredients(recipe, available) {
   return { ...recipe, ingredients }
 }
 
-export function migrateHouseholdIngredients(state, available) {
+export function migrateHouseholdIngredients(state, available, publicTags = []) {
   let dirty = false
   if (state.ingredientModelVersion !== 2) {
     const source = { ...available, ...state.customIngredients }
@@ -30,9 +31,10 @@ export function migrateHouseholdIngredients(state, available) {
     dirty = true
   }
   for (const [id, recipe] of Object.entries(state.recipeEdits ?? {})) {
-    const embedded = embedIngredients(recipe, { ...available, ...state.customIngredients })
+    const embedded = embedTags(embedIngredients(recipe, { ...available, ...state.customIngredients }), state.customTags, publicTags)
     if (embedded !== recipe) { state.recipeEdits[id] = embedded; dirty = true }
   }
+  if (Object.hasOwn(state, 'customTags')) { delete state.customTags; dirty = true }
   if (Object.hasOwn(state, 'customIngredients')) { delete state.customIngredients; dirty = true }
   return dirty
 }
@@ -45,13 +47,13 @@ export function migrateRecipeIngredients(store) {
   store.transaction(() => {
     for (const row of db.prepare('SELECT id, data FROM group_states').all()) {
       const state = JSON.parse(row.data)
-      const dirty = migrateHouseholdIngredients(state, available)
+      const dirty = migrateHouseholdIngredients(state, available, store.publicTerms().tags)
       if (dirty) { db.prepare('UPDATE group_states SET data = ?, revision = revision + 1 WHERE id = ?').run(JSON.stringify(state), row.id); changed++ }
     }
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'recipe_publications'").get()) {
       for (const row of db.prepare('SELECT id, recipe FROM recipe_publications').all()) {
         const recipe = JSON.parse(row.recipe)
-        const embedded = embedIngredients(recipe, { ...available, ...recipe.catalogSnapshot?.ingredients })
+        const embedded = embedTags(embedIngredients(recipe, { ...available, ...recipe.catalogSnapshot?.ingredients }), {}, store.publicTerms().tags)
         if (embedded !== recipe) { db.prepare('UPDATE recipe_publications SET recipe = ? WHERE id = ?').run(JSON.stringify(embedded), row.id); changed++ }
       }
     }

@@ -244,7 +244,7 @@ export function createAuth(store, mail = sendMail) {
         return emailTemplates.preview(body.kind, body.template)
       case 'admin-overview':
         requireSuperuser(current)
-        return { ...management(), publications: moderation.list(), terms: moderation.pendingTerms(), publicIngredients: store.publicTerms().ingredients,
+        return { ...management(), publications: moderation.list(), terms: moderation.pendingTerms(), publicIngredients: store.publicTerms().ingredients, publicTags: store.publicTerms().tags,
           categories: moderation.ingredientManagement.categories(), retiredIngredientIds: moderation.ingredientManagement.retiredIds() }
       case 'ingredient-merge':
         requireSuperuser(current)
@@ -268,6 +268,9 @@ export function createAuth(store, mail = sendMail) {
       case 'recipe-ingredient-code':
         requireLogin(current)
         return moderation.suggestIngredientCode(body.name, body.id ?? '', body.reserved)
+      case 'tag-save':
+        requireSuperuser(current)
+        return moderation.saveTag(body)
       case 'ingredient-create':
         requireSuperuser(current)
         return moderation.createIngredient(body)

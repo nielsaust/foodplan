@@ -6,7 +6,7 @@ import { convertQuantity } from './units.ts'
 import type { UnitSystem } from './units.ts'
 
 export type Person = { id: string; name: string; factor: number }
-export type Meal = { date: string; recipeId: string; text?: string; leftoverOf?: string; ingredientSelections?: Record<string, string> }
+export type Meal = { date: string; recipeId: string; text?: string; leftoverOf?: string; leftoverInstructions?: string; ingredientSelections?: Record<string, string> }
 export type Extra = { id: string; name: string; checked: boolean }
 export type RecipeRating = { total: number; count: number; household: Record<string, number> }
 export type State = {
@@ -46,6 +46,7 @@ export const ingredientOptions = (recipe: Recipe): [string, string[]][] => {
 }
 
 export type Action =
+  | { type: 'leftoverInstructions'; date: string; instructions: string }
   | { type: 'ingredientSelections'; date: string; selections: Record<string, string> }
   | { type: 'rateRecipe'; recipeId: string; privateRecipe: boolean; score: number }
   | { type: 'renameHousehold'; name: string }
@@ -56,7 +57,7 @@ export type Action =
   | { type: 'moveMeal'; from: string; to: string; recipeId: string; text?: string; insert?: boolean }
   | { type: 'person'; id: string; name: string; factor: number }
   | { type: 'removePerson'; id: string }
-  | { type: 'meal'; date: string; recipeId: string | null; text?: string; leftoverOf?: string; ingredientSelections?: Record<string, string> }
+  | { type: 'meal'; date: string; recipeId: string | null; text?: string; leftoverOf?: string; leftoverInstructions?: string; ingredientSelections?: Record<string, string> }
   | { type: 'copyWeek'; from: string }
   | { type: 'attendance'; date: string; id: string; present: boolean }
   | { type: 'checkAll'; start: string; days: number; checked?: boolean }

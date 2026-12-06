@@ -6,7 +6,7 @@ export const pagePaths = {
   beheer: '/admin',
 } as const
 export type Page = keyof typeof pagePaths
-export const adminSections = ['transfer', 'publications', 'terms', 'categories', 'accounts', 'emails', 'groups'] as const
+export const adminSections = ['transfer', 'publications', 'terms', 'tags', 'categories', 'accounts', 'emails', 'groups'] as const
 export function recipeIdFromPath(path: string): string | undefined {
   const match = /^\/recipes\/([^/]+)\/?$/.exec(path)
   if (!match) return undefined

@@ -2,7 +2,7 @@ import { ingredients, recipes, allergyTags } from './catalog.ts'
 import type { Ingredient } from './catalog.ts'
 
 export type Localized<T> = Partial<Record<string, Partial<T>>>
-export type Tag = { id: string; name: string; translations?: Localized<{ name: string }> }
+export type Tag = { id: string; name: string; icon?: string; translations?: Localized<{ name: string }> }
 
 export const baseTags: Tag[] = [...new Set([...recipes.flatMap(recipe => recipe.tags), ...allergyTags])]
   .map(name => ({ id: 'tag-' + name.toLowerCase(), name }))
@@ -18,3 +18,5 @@ export function nameKey(value: string) {
 export function ingredientCode(name: string) {
   return nameKey(name).replace(/[^a-z0-9]+/g, '-').slice(0, 48).replace(/^-+|-+$/g, '')
 }
+
+export const tagIcons = ['wheat-off', 'milk-off', 'nut-off', 'fish-off', 'egg-off', 'bean-off', 'vegan', 'leaf', 'tag']

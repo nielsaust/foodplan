@@ -165,15 +165,17 @@ voor het basisrecept. Gewone ingrediënten worden over recepten heen samengevoeg
 naam én dezelfde eenheid. Verschillende eenheden blijven apart: er wordt geen
 onbekende omrekening tussen gewicht, volume of stuks aangenomen.
 
-Onder **Beheer → Ingrediënten en kenmerken** maakt de beheerder publieke
+Onder **Beheer → Publieke ingrediënten** maakt de beheerder publieke
 suggesties aan en stelt per ingrediënt meerdere geschikte eenheden en een
 standaardeenheid in. Namen hebben `translations.nl.name`; `name` blijft de
 Nederlandse terugvalwaarde. De lijst biedt zoeken, categorie- en eenheidfilters,
 sortering, compacte weergave en 10/20/50/100 regels per pagina. Categorieën zijn
 apart te beheren. Beheerwijzigingen gelden voor toekomstige kopieën; bestaande
 recepten en publicatieversies behouden hun gegevens. Receptpublicatie maakt
-receptingrediënten niet publiek als suggestie. Alleen kenmerken kunnen nog op
-goedkeuring wachten. Publieke catalogusexport bevat de ingrediënten in de recepten.
+receptingrediënten niet publiek als suggestie. Receptkenmerken hebben een eigen beheerpagina voor publieke suggesties. Eigen
+labels worden als kopie in het recept opgeslagen en hoeven niet te worden
+goedgekeurd. Publieke kenmerken ondersteunen Nederlandse vertalingen en een
+optioneel lokaal Lucide-icoon (ISC-licentie in `public/lucide/LICENSE`). Publieke catalogusexport bevat de ingrediënten in de recepten.
 
 `GET /api/ingredients` is openbaar en alleen-lezen, zonder token. De volledige URL
 is `https://<jouw-domein>/api/ingredients`. Het antwoord bevat `locale: "nl"`,
@@ -250,3 +252,24 @@ ingrediënten: bijvoorbeeld `servings: 8, minimumServings: 4` voor ingrediënten
 voor twee schotels. Opgeslagen `amounts` en voedingswaarden blijven per portie.
 Het veld blijft behouden bij kopiëren, publiceren en back-ups. De gegenereerde
 AI-instructies leggen het onderscheid en het gebruik van meerdere schotels uit.
+
+### Planningkeuzes en kliekinstructies
+
+Ingrediëntkeuzes worden uitsluitend in de dagplanning gemaakt, in het blok met
+de geplande maaltijd. Het recept toont de alternatieven en gebruikt in zijn
+stappen de keuze van de geopende kookdag.
+
+Een kliekmaaltijd kan `leftoverInstructions` bevatten (optioneel, maximaal 1600
+tekens). `type: "meal"` accepteert dit alleen samen met `leftoverOf`. Bestaande
+instructies wijzig je met `{"type":"leftoverInstructions","date":"2026-12-09",
+"instructions":"Verwarm in de oven."}` via `POST /api/state`. Een lege string
+herstelt de standaardtekst. Weekkopieën en back-ups behouden de instructies;
+ze veranderen de porties en boodschappen niet. De dagplanning bewaart gewijzigde
+instructies ook bij het sluiten van het dagvenster.
+
+Bestaande `customTags` en `tagIds` worden bij serverstart omgezet naar
+receptgebonden `tagDetails` met Nederlandse namen; de oude huishoudlijst vervalt.
+Publicatie maakt deze labels niet publiek als suggestie. `POST /api/auth/tag-save`
+is alleen voor beheerders en accepteert `name`, optioneel `id`, `translations` en
+`icon` uit de lokale iconenset. Een gekozen publiek kenmerk wordt met zijn naam
+en icoon gekopieerd; latere beheerwijzigingen wijzigen bestaande recepten niet.

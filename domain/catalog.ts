@@ -75,6 +75,7 @@ export type Recipe = {
   nutrition?: NutritionValues
   source?: string | null
   tags: string[]
+  tagDetails?: import('./terms.ts').Tag[]
   tagIds?: string[]
   translations?: Localized<{ title: string; subtitle: string; cuisine: string; description: string; steps: string[] }>
   ingredients?: Record<string, Ingredient>
