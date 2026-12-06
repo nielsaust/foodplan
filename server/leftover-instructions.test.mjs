@@ -58,3 +58,25 @@ test('instructions reject ordinary meals, invalid types, oversized strings and m
   assert.deepEqual(store.read('test'), before)
   assert.equal(isAppPath('/admin/tags'), true)
 })
+
+test('leftovers move freely beyond initial day limit and survive edits and backup restore', t => {
+ const { store, state } = setup(t)
+ store.write('test', {type:'meal', date:'2026-12-08', recipeId:'private', leftoverOf:'2026-12-07', leftoverInstructions:'Warm rustig op.'})
+ store.write('test', {type:'moveMeal', from:'2026-12-08', to:'2026-12-20', recipeId:'private', insert:true})
+ store.write('test', {type:'leftoverInstructions', date:'2026-12-20', instructions:'Met wat water.'})
+ assert.equal(state().meals.find(meal=>meal.date==='2026-12-20').leftoverOf,'2026-12-07')
+ assert.equal(cookingPortions(state(),'2026-12-07'),2)
+ store.write('test', {format:'aan-tafel',version:1,state:store.read('test').state},true)
+ assert.equal(state().meals.find(meal=>meal.date==='2026-12-20').leftoverInstructions,'Met wat water.')
+ assert.throws(()=>store.write('test',{type:'meal',date:'2026-12-21',recipeId:'private',leftoverOf:'2026-12-07'}))
+})
+
+test('moving the cooking day and inserting before occupied days preserve leftover source links', t => {
+ const {store,state}=setup(t)
+ store.write('test',{type:'meal',date:'2026-12-08',recipeId:'private',leftoverOf:'2026-12-07'})
+ store.write('test',{type:'moveMeal',from:'2026-12-07',to:'2026-12-15',recipeId:'private'})
+ assert.equal(state().meals.find(meal=>meal.date==='2026-12-08').leftoverOf,'2026-12-15')
+ store.write('test',{type:'moveMeal',from:'2026-12-08',to:'2026-12-15',recipeId:'private',insert:true})
+ assert.equal(state().meals.find(meal=>meal.date==='2026-12-15').leftoverOf,'2026-12-16')
+ assert.equal(cookingPortions(state(),'2026-12-16'),2)
+})

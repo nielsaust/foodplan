@@ -186,7 +186,7 @@ function importState(backup, publicRecipes, publicIngredients) {
   ) && unique(meals, meal => meal.date))
   requireInput(meals.every(meal => meal.leftoverInstructions === undefined || (meal.leftoverOf !== undefined && typeof meal.leftoverInstructions === 'string' && meal.leftoverInstructions.length <= 1600)))
   for (const meal of meals) if (meal.ingredientSelections !== undefined) validateSelections(catalog[meal.recipeId], meal.ingredientSelections)
-  requireInput(meals.every(meal => meal.leftoverOf === undefined || (dateOk(meal.leftoverOf) && [1, 2, 3].some(days => addDays(meal.leftoverOf, days) === meal.date) && meals.some(source => source.date === meal.leftoverOf && !source.leftoverOf && source.recipeId === meal.recipeId))))
+  requireInput(meals.every(meal => meal.leftoverOf === undefined || (dateOk(meal.leftoverOf) && meals.some(source => source.date === meal.leftoverOf && !source.leftoverOf && source.recipeId === meal.recipeId))))
   requireInput(record(attendance) && Object.entries(attendance).every(([date, ids]) =>
     dateOk(date) && Array.isArray(ids) && ids.every(id => peopleIds.has(id))
   ))
@@ -265,7 +265,8 @@ function apply(state, action, publicTerms = emptyTerms) {
       if (!meal && destination?.recipeId === action.recipeId && destination?.text === action.text) break
       if (!meal || meal.recipeId !== action.recipeId || meal.text !== action.text) throw new InputError('De maaltijd op de oorspronkelijke dag is veranderd.')
       if (destination && !action.insert) throw new InputError('Op die dag staat al een maaltijd. Kies een vrije dag.')
-      if (!meal.text && !canScheduleRecipe(state, meal.recipeId)) throw new InputError('Dit recept is verborgen. Bewaar het als privérecept om het opnieuw in te plannen.')
+      if (!meal.text && !meal.leftoverOf && !canScheduleRecipe(state, meal.recipeId)) throw new InputError('Dit recept is verborgen. Bewaar het als privérecept om het opnieuw in te plannen.')
+      const originalDates = new Map(state.meals.map(item => [item, item.date]))
       if (action.insert) {
         const occupied = new Map(state.meals.filter(item => item !== meal).map(item => [item.date, item]))
         let date = action.to
@@ -279,6 +280,8 @@ function apply(state, action, publicTerms = emptyTerms) {
         }
       }
       meal.date = action.to
+      const movedDates = new Map([...originalDates].map(([item, original]) => [original, item.date]))
+      for (const item of state.meals) if (item.leftoverOf) item.leftoverOf = movedDates.get(item.leftoverOf) ?? item.leftoverOf
       break
     }
     case 'leftoverInstructions': {
@@ -313,7 +316,7 @@ function apply(state, action, publicTerms = emptyTerms) {
       const dates = new Set(datesFrom(action.from, 7))
       for (const meal of state.meals.filter(item => dates.has(item.date) && (item.text || canScheduleRecipe(state, item.recipeId)))) {
         const date = addDays(meal.date, 7)
-        if (!state.meals.some(item => item.date === date)) state.meals.push({ ...meal, date, ...(meal.leftoverOf ? { leftoverOf: addDays(meal.leftoverOf, 7) } : {}) })
+        if (!state.meals.some(item => item.date === date)) state.meals.push({ ...meal, date, ...(meal.leftoverOf ? { leftoverOf: dates.has(meal.leftoverOf) ? addDays(meal.leftoverOf, 7) : meal.leftoverOf } : {}) })
       }
       break
     }
@@ -508,7 +511,7 @@ export function openStore(file) {
           db.prepare("DELETE FROM recipe_publications WHERE group_id = ? AND recipe_id = ? AND status = 'pending'").run(groupId, action.id)
         }
         for (const meal of next.meals.filter(item => item.leftoverOf)) {
-          requireInput([1, 2, 3].some(days => addDays(meal.leftoverOf, days) === meal.date) && next.meals.some(source => source.date === meal.leftoverOf && !source.leftoverOf && source.recipeId === meal.recipeId))
+          requireInput(dateOk(meal.leftoverOf) && next.meals.some(source => source.date === meal.leftoverOf && !source.leftoverOf && source.recipeId === meal.recipeId))
         }
         const { publicRecipes, archivedRecipeIds, publicIngredients, retiredIngredientIds, ...persisted } = next
         update.run(JSON.stringify(persisted), groupId)

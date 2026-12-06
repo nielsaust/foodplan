@@ -1030,7 +1030,7 @@ function App({ account, onExpired }: { account: Account; onExpired: () => void }
             const meal = state.meals.find(item => item.date === date)
             const recipe = meal && catalog[meal.recipeId]
             const guests = diners(state, date)
-            const draggable = !busy && !!meal && (!!meal.text || (!!recipe && canScheduleRecipe(state, recipe.id)))
+            const draggable = !busy && !!meal && (!!meal.text || (!!recipe && (!!meal.leftoverOf || canScheduleRecipe(state, recipe.id))))
             const dropClass = drag?.from === date ? ' drag-source' : drag?.to === date ? ' drop-before'
               : date === days[6] && drag?.to === addDays(date, 1) ? ' drop-after' : ''
             return <div className={'day-row ' + (date === current ? 'is-today' : '') + dropClass + (draggable ? ' draggable-meal' : '')} data-meal-date={date}
@@ -1201,7 +1201,7 @@ function App({ account, onExpired }: { account: Account; onExpired: () => void }
         {!state.people.length && <button className="button" onClick={() => { close(); navigate('huisgenoten') }}>Huisgenoot toevoegen</button>}
         </section>
         <DayMealPicker beforeDone={dayBeforeDone} openRecipe={openRecipe} key={modal.date} date={modal.date} state={state} recipes={recipes} busy={busy} save={save}/>
-        {dayMeal && (dayMeal.text || canScheduleRecipe(state, dayMeal.recipeId)) && <details className="day-move"><summary>Planning verplaatsen</summary><form className="form-row" onSubmit={event => {
+        {dayMeal && (dayMeal.text || dayMeal.leftoverOf || canScheduleRecipe(state, dayMeal.recipeId)) && <details className="day-move"><summary>Planning verplaatsen</summary><form className="form-row" onSubmit={event => {
           event.preventDefault()
           const destination = String(new FormData(event.currentTarget).get('destination') || '')
           if (destination === modal.date) setError('Kies een andere dag.')
