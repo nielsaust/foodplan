@@ -2,7 +2,7 @@ import { embedTags } from './recipe-tags.mjs'
 import { embedIngredients, migrateRecipeIngredients } from './recipe-ingredients.mjs'
 import { randomUUID } from 'node:crypto'
 import { ingredientById, recipes } from '../domain/catalog.ts'
-import { baseTags, nameKey, ingredientCode } from '../domain/terms.ts'
+import { baseTags, nameKey, ingredientCode, tagIcons } from '../domain/terms.ts'
 import { InputError, validateRecipe, validateTerm } from './store.mjs'
 import { createIngredientManagement } from './ingredient-management.mjs'
 
@@ -66,7 +66,21 @@ export function createModeration(store) {
 
   return {
     ingredientManagement,
+    saveTagIcons({ icons }) {
+      if (!Array.isArray(icons) || !icons.every(icon => tagIcons.includes(icon)) || new Set(icons).size !== icons.length) throw new InputError('Ongeldige iconen.')
+      db.prepare("INSERT INTO catalog_settings VALUES ('tag-icons', ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data").run(JSON.stringify(icons))
+      return { message: 'Beschikbare iconen opgeslagen.' }
+    },
+    deleteTag({ id }) {
+      if (typeof id !== 'string' || (!baseTags.some(tag => tag.id === id) && !store.publicTerms().tags.some(tag => tag.id === id))) throw new InputError('Kenmerk bestaat niet.')
+      store.transaction(() => {
+        db.prepare("DELETE FROM public_terms WHERE id = ? AND kind = 'tag'").run(id)
+        db.prepare('INSERT OR IGNORE INTO public_tag_hidden VALUES (?)').run(id)
+      })
+      return { message: 'Publiek kenmerk verwijderd. Receptkopieën zijn behouden.' }
+    },
     saveTag(body) {
+      if (body.icon && !store.publicTerms().iconOptions.includes(body.icon)) throw new InputError('Dit icoon is niet beschikbaar.')
       const builtin = baseTags.find(tag => tag.id === body.id)
       const id = body.id || 'tag-' + randomUUID().replaceAll('-', '')
       const candidate = { ...body, id: builtin ? 'tag-' + '0'.repeat(32) : id }
@@ -76,7 +90,7 @@ export function createModeration(store) {
       return { message: 'Publiek kenmerk opgeslagen.' }
     },
     assignCategory({ ingredients, group }) {
-      if (!Array.isArray(ingredients) || !ingredients.length || ingredients.length > 20 || ingredients.some(item => !item || typeof item.id !== 'string' || (item.groupId !== undefined && typeof item.groupId !== 'string'))) throw new InputError('Selecteer één tot twintig ingrediënten.')
+      if (!Array.isArray(ingredients) || !ingredients.length || ingredients.length > 100 || ingredients.some(item => !item || typeof item.id !== 'string' || (item.groupId !== undefined && typeof item.groupId !== 'string'))) throw new InputError('Selecteer één tot honderd ingrediënten.')
       ingredientManagement.requireCategory(group)
       return store.transaction(() => {
         const publicIngredients = { ...ingredientById, ...Object.fromEntries(store.publicTerms().ingredients.map(term => [term.id, term])) }
@@ -93,7 +107,7 @@ export function createModeration(store) {
       if (typeof name !== 'string' || !name.trim() || name.length > 80 || typeof id !== 'string') {
         throw new InputError('Vul eerst een ingrediëntnaam in.')
       }
-      if (!Array.isArray(reserved) || reserved.length > 20 || reserved.some(code => typeof code !== 'string' || code.length > 64)) throw new InputError('Ongeldige selectie.')
+      if (!Array.isArray(reserved) || reserved.length > 100 || reserved.some(code => typeof code !== 'string' || code.length > 64)) throw new InputError('Ongeldige selectie.')
       const url = new URL('https://api.mymemory.translated.net/get')
       url.search = new URLSearchParams({ q: name.trim(), langpair: 'nl|en' })
       let base

@@ -1038,3 +1038,8 @@ button.rating-score { cursor: default; }
 .tag-icon-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:6px; padding:10px 0; }
 .tag-icon-options button { display:flex; align-items:center; gap:8px; }
 .tag-icon-options [aria-pressed="true"] { background:var(--pale); }
+
+.tag-admin-row .form-row { align-items:flex-start; }
+.tag-admin-row .form-row > button { margin-top:24px; }
+.icon-management { margin:16px 0; }
+.tags > span { display:inline-flex; align-items:center; gap:5px; }

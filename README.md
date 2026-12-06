@@ -273,3 +273,17 @@ Publicatie maakt deze labels niet publiek als suggestie. `POST /api/auth/tag-sav
 is alleen voor beheerders en accepteert `name`, optioneel `id`, `translations` en
 `icon` uit de lokale iconenset. Een gekozen publiek kenmerk wordt met zijn naam
 en icoon gekopieerd; latere beheerwijzigingen wijzigen bestaande recepten niet.
+
+Publieke kenmerken hebben optioneel `allergy: true`. Deze vlag bepaalt de
+allergiegroep in filters en profielvoorkeuren en de markering op receptkaarten.
+De recepteditor gebruikt één kenmerkenkiezer, inclusief allergiekenmerken en
+iconen. Suggesties worden op naam ontdubbeld; receptgebonden kopieën verschijnen
+niet als aparte privésuggesties.
+
+Beheerders kunnen via `POST /api/auth/tag-delete` (`id`) een publieke suggestie
+verwijderen, ook een standaardlabel. Bestaande receptkopieën blijven intact.
+`POST /api/auth/tag-icons-save` met `icons: string[]` bepaalt welke lokaal
+meegeleverde Lucide-iconen beschikbaar zijn voor nieuwe toekenningen. De
+selectie bevat zowel normale als doorgestreepte voedingssymbolen. De volledige
+meegeleverde set staat in `domain/terms.ts`; er wordt geen externe SVG-invoer
+geaccepteerd. Beide acties vereisen superuserrechten.

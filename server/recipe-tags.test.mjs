@@ -50,3 +50,21 @@ test('public recipe edits retain local labels without publishing them as suggest
  assert.equal(store.publicTerms().tags.length, 0)
  assert.equal(moderation.review(recipe.id).recipe.tagDetails[0].name, 'Alleen dit recept')
 })
+
+test('removing public examples and available icons preserves existing recipe copies', t => {
+ const store = openStore(':memory:'); t.after(() => store.db.close())
+ const { moderation } = createAuth(store, async () => {})
+ moderation.saveTag({name:'Vis',icon:'fish',allergy:true})
+ const tag=store.publicTerms().tags[0]
+ store.write(store.legacyGroupId,{type:'saveRecipe',recipe:{...recipes[0],id:'copy',tags:[tag.name],tagIds:[tag.id]}})
+ moderation.saveTagIcons({icons:['leaf']})
+ assert.throws(()=>moderation.saveTag({name:'Nieuw',icon:'fish'}))
+ moderation.deleteTag({id:tag.id})
+ moderation.deleteTag({id:'tag-glutenvrij'})
+ assert.ok(store.publicTerms().retiredTagIds.includes('tag-glutenvrij'))
+ assert.equal(store.publicTerms().tags.length,0)
+ const copy=store.read(store.legacyGroupId).state.recipeEdits.copy
+ assert.equal(copy.tagDetails[0].icon,'fish')
+ assert.equal(copy.tagDetails[0].allergy,true)
+ assert.throws(()=>moderation.saveTag({name:'Fout',allergy:'yes'}))
+})

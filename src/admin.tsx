@@ -15,7 +15,7 @@ type Publication = { id: string; title: string; groupName: string; status: 'pend
 type PendingTerm = { id: string; groupId: string; groupName: string; kind: 'ingredient' | 'tag'; name: string; units?: string[]; unit?: string; code?: string; group?: string }
 type IngredientCategory = { name: string; count: number }
 export type Review = { recipe: Recipe; ingredients: Record<string, Ingredient> }
-type Overview = { accounts: ManagedAccount[]; groups: ManagedGroup[]; publications: Publication[]; terms: PendingTerm[]; publicIngredients: Ingredient[]; publicTags: { id: string; name: string }[]; categories: IngredientCategory[]; retiredIngredientIds: string[] }
+type Overview = { iconOptions: string[]; retiredTagIds: string[]; accounts: ManagedAccount[]; groups: ManagedGroup[]; publications: Publication[]; terms: PendingTerm[]; publicIngredients: Ingredient[]; publicTags: { id: string; name: string }[]; categories: IngredientCategory[]; retiredIngredientIds: string[] }
 const sections = {
   transfer: { title: 'Publieke recepten overzetten', description: 'Importeer of exporteer recepten via een JSON-bestand.' },
   publications: { title: 'Receptpublicaties', description: 'Beoordeel inzendingen en beheer gepubliceerde recepten.' },
@@ -247,7 +247,7 @@ export function AdminPage({ accountId, groupId, openRecipe, revision }: { revisi
           categories={overview?.categories ?? []} retiredIds={overview?.retiredIngredientIds ?? []} openCategories={() => navigate('categories')}
           busy={busy} change={change}/>}
       </section>
-      {section === 'tags' && <TagManagement pending={overview?.terms ?? []} published={[...publicBaseTerms.tags, ...(overview?.publicTags ?? [])]} busy={busy} change={change}/>}
+      {section === 'tags' && <TagManagement pending={overview?.terms ?? []} published={[...publicBaseTerms.tags.filter(tag => !overview?.retiredTagIds?.includes(tag.id)), ...(overview?.publicTags ?? [])]} iconOptions={overview?.iconOptions ?? tagIcons} busy={busy} change={change}/>}
       {section === 'categories' && <section className="panel people-panel"><div className="form-row"><button className="button" onClick={() => navigate('terms')}>Publieke ingrediënten</button><button className="button primary" aria-pressed="true">Categorieën</button></div>
         <CategoryManagement categories={overview?.categories ?? []} busy={busy} change={change}/></section>}
       {section === 'accounts' && <div className="admin-account-actions"><p>{sections.accounts.description}</p><button className="button primary" onClick={() => { setError(''); setMessage(''); setInviteOpen(true) }}><Icon name="plus"/> Superuser uitnodigen</button></div>}
@@ -478,37 +478,40 @@ function TermManagement({ published, categories, retiredIds, openCategories, bus
   </>
 }
 
-const iconLabels: Record<string, string> = { 'wheat-off': 'Glutenvrij', 'milk-off': 'Zonder melk', 'nut-off': 'Notenvrij', 'fish-off': 'Zonder vis', 'egg-off': 'Zonder ei', 'bean-off': 'Zonder bonen', vegan: 'Vegan', leaf: 'Blad', tag: 'Label' }
-function TagIconPicker({ initial, disabled }: { initial: string; disabled: boolean }) {
+const iconLabels: Record<string, string> = { 'wheat-off': 'Glutenvrij', 'milk-off': 'Zonder melk', 'nut-off': 'Notenvrij', 'fish-off': 'Zonder vis', 'egg-off': 'Zonder ei', 'bean-off': 'Zonder bonen', vegan: 'Vegan', leaf: 'Blad', tag: 'Label', fish: 'Vis', milk: 'Melk', wheat: 'Graan', nut: 'Noten', egg: 'Ei', bean: 'Boon', shell: 'Schelp', shrimp: 'Garnaal' }
+function TagIconPicker({ initial, disabled, available }: { initial: string; disabled: boolean; available: string[] }) {
   const [value, setValue] = useState(initial)
   return <div className="tag-icon-picker"><span className="field-label">Icoon (optioneel)</span><input type="hidden" name="icon" value={value}/>
     <details><summary aria-label="Icoon kiezen"><span>{value && <img className="tag-icon" src={'/lucide/' + value + '.svg'} alt=""/>}{iconLabels[value] ?? 'Geen icoon'}</span><Icon name="right" size={14}/></summary>
-      <div className="tag-icon-options" role="group" aria-label="Beschikbare iconen">{['', ...tagIcons].map(icon => <button key={icon} type="button" className="button" disabled={disabled} aria-pressed={value === icon} onClick={event => { setValue(icon); event.currentTarget.closest('details')?.removeAttribute('open') }}>
+      <div className="tag-icon-options" role="group" aria-label="Beschikbare iconen">{['', ...available].map(icon => <button key={icon} type="button" className="button" disabled={disabled} aria-pressed={value === icon} onClick={event => { setValue(icon); event.currentTarget.closest('details')?.removeAttribute('open') }}>
         {icon && <img className="tag-icon" src={'/lucide/' + icon + '.svg'} alt=""/>}{iconLabels[icon] ?? 'Geen icoon'}
       </button>)}</div>
     </details></div>
 }
 
-function TagManagement({ pending, published, busy, change }: {
-  pending: PendingTerm[]; published: { id: string; name: string; icon?: string }[]; busy: boolean
+function TagManagement({ pending, published, busy, change, iconOptions }: {
+  pending: PendingTerm[]; iconOptions: string[]; published: { id: string; name: string; icon?: string; allergy?: boolean }[]; busy: boolean
   change: (route: string, body: Record<string, unknown>) => Promise<boolean>
 }) {
   const [creating, setCreating] = useState(false)
   const [search, setSearch] = useState('')
   const tags = [...new Map(published.map(tag => [tag.id, tag])).values()].filter(tag => nameKey(tag.name).includes(nameKey(search)))
-  const editor = (tag?: { id: string; name: string; icon?: string }) => <form className="form-row" onSubmit={async event => {
+  const editor = (tag?: { id: string; name: string; icon?: string; allergy?: boolean }) => <form className="form-row" onSubmit={async event => {
     event.preventDefault()
     const values = Object.fromEntries(new FormData(event.currentTarget))
-    if (await change('tag-save', { ...values, id: tag?.id })) setCreating(false)
+    if (await change('tag-save', { ...values, allergy: values.allergy === 'on', id: tag?.id })) setCreating(false)
   }}><label>Naam (Nederlands)<input name="name" required maxLength={40} defaultValue={tag?.name}/></label>
-    <TagIconPicker initial={tag?.icon ?? ''} disabled={busy}/>
-    <button className="button" disabled={busy}>Opslaan</button></form>
+    <TagIconPicker initial={tag?.icon ?? ''} disabled={busy} available={iconOptions}/><label className="check-row"><input type="checkbox" name="allergy" defaultChecked={tag?.allergy}/>Allergiekenmerk</label>
+    <button className="button" disabled={busy}>Opslaan</button>{tag && <button type="button" className="button danger" disabled={busy} onClick={() => void change('tag-delete', { id: tag.id })}>Verwijderen</button>}</form>
   return <>
     <div className="admin-page-actions"><button className="button primary" disabled={busy} onClick={() => setCreating(value => !value)}>{creating ? 'Annuleren' : 'Nieuw publiek kenmerk'}</button></div>
     <section className="panel people-panel"><p>Publieke suggesties voor receptlabels. Eigen kenmerken blijven onderdeel van het recept en hebben geen icoon.</p>
+      <details className="icon-management"><summary>Beschikbare iconen beheren</summary><form onSubmit={event => {
+        event.preventDefault(); void change('tag-icons-save', { icons: new FormData(event.currentTarget).getAll('icons') })
+      }}><div className="tag-icon-options">{tagIcons.map(icon => <label className="check-row" key={icon}><input type="checkbox" name="icons" value={icon} defaultChecked={iconOptions.includes(icon)}/><img className="tag-icon" src={'/lucide/' + icon + '.svg'} alt=""/>{iconLabels[icon]}</label>)}</div><button className="button" disabled={busy}>Iconen opslaan</button></form></details>
       {creating && editor()}
       <label>Zoeken<input type="search" value={search} onChange={event => setSearch(event.target.value)}/></label>
-      {tags.map(tag => <article className="admin-row" key={tag.id}>{editor(tag)}</article>)}
+      {tags.map(tag => <article className="admin-row tag-admin-row" key={tag.id}>{editor(tag)}</article>)}
     </section>
   </>
 }

@@ -225,3 +225,24 @@ test('members can generate English ingredient codes without administrator rights
   const result = await auth.handle('recipe-ingredient-code', { name: 'Waterkers' }, request, { id: 'member', groupId: 'a', superuser: false })
   assert.equal(result.code, 'watercress')
 })
+
+test('bulk category and save support a full 100-item page and roll back invalid selections', async t => {
+ const {store,auth,moderation}=setup(); t.after(()=>store.db.close())
+ const items=[]
+ for(let i=0;i<100;i++) {
+  const id='ingredient-'+i.toString(16).padStart(32,'0')
+  const term={id,name:'Ingrediënt '+i,unit:'g',units:['g'],group:'Overige ingrediënten'}
+  store.db.prepare("INSERT INTO public_terms VALUES (?, 'ingredient', ?)").run(id,JSON.stringify(term))
+  items.push({id})
+ }
+ moderation.assignCategory({ingredients:items.slice(0,28),group:'Groente & fruit'})
+ moderation.assignCategory({ingredients:items,group:'Voorraadkast'})
+ assert.ok(store.publicTerms().ingredients.every(item=>item.group==='Voorraadkast'))
+ const before=store.publicTerms().ingredients
+ assert.throws(()=>moderation.assignCategory({ingredients:[...items.slice(0,99),{id:'missing'}],group:'Koeling'}))
+ assert.deepEqual(store.publicTerms().ingredients,before)
+ const payload=before.map(item=>({...item,name:item.name+' bijgewerkt',code:''}))
+ await auth.handle('ingredients-save',{ingredients:payload},{socket:{remoteAddress:'127.0.0.1'},headers:{}},{superuser:true})
+ assert.ok(store.publicTerms().ingredients.every(item=>item.name.endsWith('bijgewerkt')))
+ assert.throws(()=>moderation.assignCategory({ingredients:[...items,items[0]],group:'Koeling'}))
+})

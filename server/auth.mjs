@@ -1,5 +1,5 @@
 import { createEmailTemplates } from './email-templates.mjs'
-import { dietTags } from '../domain/catalog.ts'
+import { baseTags } from '../domain/terms.ts'
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { InputError } from './store.mjs'
@@ -244,7 +244,7 @@ export function createAuth(store, mail = sendMail) {
         return emailTemplates.preview(body.kind, body.template)
       case 'admin-overview':
         requireSuperuser(current)
-        return { ...management(), publications: moderation.list(), terms: moderation.pendingTerms(), publicIngredients: store.publicTerms().ingredients, publicTags: store.publicTerms().tags,
+        return { ...management(), publications: moderation.list(), terms: moderation.pendingTerms(), publicIngredients: store.publicTerms().ingredients, publicTags: store.publicTerms().tags, iconOptions: store.publicTerms().iconOptions, retiredTagIds: store.publicTerms().retiredTagIds,
           categories: moderation.ingredientManagement.categories(), retiredIngredientIds: moderation.ingredientManagement.retiredIds() }
       case 'ingredient-merge':
         requireSuperuser(current)
@@ -268,6 +268,12 @@ export function createAuth(store, mail = sendMail) {
       case 'recipe-ingredient-code':
         requireLogin(current)
         return moderation.suggestIngredientCode(body.name, body.id ?? '', body.reserved)
+      case 'tag-delete':
+        requireSuperuser(current)
+        return moderation.deleteTag(body)
+      case 'tag-icons-save':
+        requireSuperuser(current)
+        return moderation.saveTagIcons(body)
       case 'tag-save':
         requireSuperuser(current)
         return moderation.saveTag(body)
@@ -284,8 +290,8 @@ export function createAuth(store, mail = sendMail) {
         return { message: 'Ingrediënt opgeslagen.' }
       case 'ingredients-save': {
         requireSuperuser(current)
-        if (!Array.isArray(body.ingredients) || !body.ingredients.length || body.ingredients.length > 20 ||
-          body.ingredients.some(item => !item || typeof item.id !== 'string' || (item.groupId !== undefined && typeof item.groupId !== 'string'))) throw new InputError('Selecteer één tot twintig ingrediënten.')
+        if (!Array.isArray(body.ingredients) || !body.ingredients.length || body.ingredients.length > 100 ||
+          body.ingredients.some(item => !item || typeof item.id !== 'string' || (item.groupId !== undefined && typeof item.groupId !== 'string'))) throw new InputError('Selecteer één tot honderd ingrediënten.')
         store.transaction(() => {
           for (const ingredient of body.ingredients) moderation.editIngredient(ingredient)
         })
@@ -314,7 +320,8 @@ export function createAuth(store, mail = sendMail) {
         const account = requireLogin(current)
         const name = label(body.name, 40, 'Vul je naam in.')
         const diet = body.dietPreferences ?? account.dietPreferences
-        if (!Array.isArray(diet) || diet.some(tag => !dietTags.includes(tag))) throw new InputError('Kies geldige dieetvoorkeuren.')
+        const allowedPreferences = new Set([...baseTags.filter(tag => !store.publicTerms().retiredTagIds.includes(tag.id)), ...store.publicTerms().tags].map(tag => tag.name))
+        if (!Array.isArray(diet) || diet.length > 100 || diet.some(tag => !allowedPreferences.has(tag))) throw new InputError('Kies geldige dieetvoorkeuren.')
         const unitSystem = body.unitSystem ?? account.unitSystem
         if (unitSystem !== 'metric' && unitSystem !== 'us') throw new InputError('Kies een maatstelsel.')
         const { state } = store.read(account.groupId)

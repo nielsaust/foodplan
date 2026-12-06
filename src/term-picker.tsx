@@ -66,7 +66,7 @@ export function TermPicker<T extends { id: string; name: string }>({ label, opti
       }}/>
     {visible && <ul role="listbox" id={id + '-options'} className="term-options" aria-label={label}>
       {[...matches.map(option => ({ key: option.id, name: option.name, detail: describe(option) })),
-        ...(canCreate ? [{ key: 'new', name: '‘' + name + '’ toevoegen', detail: 'Privé' }] : [])].map((option, index) =>
+        ...(canCreate ? [{ key: 'new', name: '‘' + name + '’ toevoegen', detail: '' }] : [])].map((option, index) =>
         <li key={option.key} id={id + '-option-' + index} role="option" aria-selected={active === index}
           ref={active === index ? current : undefined} onMouseDown={event => event.preventDefault()} onClick={() => select(index)}>
           <span className="term-option-name">{matches[index] && thumbnail?.(matches[index])}{option.name}</span><small>{option.detail}</small>

@@ -1,5 +1,5 @@
 import { FileUpload } from './file-upload'
-import { nutritionLabels, allergyTags, isAllergyTag } from '../domain/catalog'
+import { nutritionLabels } from '../domain/catalog'
 import type { NutritionValues } from '../domain/catalog'
 import { useId, useState } from 'react'
 import { nameKey, ingredientCode } from '../domain/terms'
@@ -113,7 +113,7 @@ export function RecipeEditor({ recipe, busy, publicTerms, privateTerms, onSave, 
     setAddingIngredient(false)
   }
   function selectTag(tag: Tag) {
-    if (selectedTags.length < 20 && !selectedTags.includes(tag.id)) setSelectedTags([...selectedTags, tag.id])
+    if (selectedTags.length < 20 && !selectedTags.includes(tag.id)) setSelectedTags([...selectedTags.filter(id => nameKey(tags[id].name) !== nameKey(tag.name)), tag.id])
   }
   return <form className="recipe-editor" onSubmit={event => {
     event.preventDefault()
@@ -163,29 +163,20 @@ export function RecipeEditor({ recipe, busy, publicTerms, privateTerms, onSave, 
     {typeof draft.source === 'string' && <label>Bronlink<input type="url" required maxLength={2048}
       placeholder="https://…" value={draft.source} onChange={event => setField('source', event.target.value)}/></label>}
     <div className="tags selected-terms">
-      {selectedTags.filter(id => !isAllergyTag(tags[id].name)).map(id => <button className="button" key={id} type="button" aria-label={tags[id].name + ' verwijderen'}
-        onClick={() => setSelectedTags(selectedTags.filter(tagId => tagId !== id))}>{tags[id].name} <Icon name="close" size={14}/></button>)}
+      {selectedTags.map(id => <button className="button" key={id} type="button" aria-label={tags[id].name + ' verwijderen'}
+        onClick={() => setSelectedTags(selectedTags.filter(tagId => tagId !== id))}>{tags[id].icon && <img className="tag-icon" src={'/lucide/' + tags[id].icon + '.svg'} alt=""/>}{tags[id].name} <Icon name="close" size={14}/></button>)}
     </div>
-    <TermPicker label="Kenmerk zoeken of toevoegen" options={Object.values(tags).filter(tag => !isAllergyTag(tag.name))} maxLength={40}
-      describe={tag => publicTerms.tags.some(item => item.id === tag.id) ? 'Publiek' : 'Privé'}
+    <TermPicker label="Kenmerk zoeken of toevoegen" options={[...new Map(publicTerms.tags.map(tag => [nameKey(tag.name), tag])).values()]} maxLength={40}
+      describe={tag => tag.allergy ? 'Allergiekenmerk' : ''}
+      thumbnail={tag => tag.icon ? <img className="tag-icon" src={'/lucide/' + tag.icon + '.svg'} alt=""/> : null}
       pick={selectTag} create={name => {
-        if (selectedTags.length >= 20 || publicTerms.tags.some(tag => isAllergyTag(tag.name) && nameKey(tag.name) === nameKey(name))) return
+        if (selectedTags.length >= 20) return
+        const existing = Object.values(tags).find(tag => nameKey(tag.name) === nameKey(name))
+        if (existing) { selectTag(existing); return }
         const tag = { id: createTermId('tag'), name }
         setNewTags([...newTags, tag])
         selectTag(tag)
       }}/>
-    <fieldset className="full-width allergy-fieldset"><legend>Allergie-informatie</legend>
-      <small>Vink alleen labels aan die je voor dit recept hebt gecontroleerd.</small>
-      <div className="form-row">{allergyTags.map(name => {
-        const tag = publicTerms.tags.find(item => item.name === name)
-        if (!tag) return null
-        const ids = selectedTags.filter(id => tags[id].name === tag.name)
-        return <label className="check-row" key={tag.id}>
-          <input type="checkbox" checked={ids.length > 0} disabled={!ids.length && selectedTags.length >= 20}
-            onChange={event => event.target.checked ? selectTag(tag) : setSelectedTags(selectedTags.filter(id => !ids.includes(id)))}/>{tag.name}
-        </label>
-      })}</div>
-    </fieldset>
     <fieldset className="full-width"><legend>Voedingswaarden per portie</legend>
       <div className="form-row">{(Object.keys(nutritionLabels) as (keyof NutritionValues)[]).map(key => <label key={key}>{key === "kcal" ? "Aantal kilocalorieën (kcal)" : "Aantal gram " + nutritionLabels[key].slice(2)}
         <input type="number" min="0" max="10000" step="any" value={draft.nutrition?.[key] ?? ''} onChange={event => {

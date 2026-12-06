@@ -47,10 +47,10 @@ export function validateTerm(term, kind, allowBuiltin = false) {
   const ingredient = kind === 'ingredient'
   const builtin = ingredient && allowBuiltin && Object.hasOwn(ingredientById, term?.id) ? ingredientById[term.id] : undefined
   requireInput(record(term) && typeof term.id === 'string' && (builtin || new RegExp('^' + kind + '-[a-f0-9]{32}$').test(term.id)) &&
-    (!term.icon || (!ingredient && tagIcons.includes(term.icon))) && nameOk(term.name, ingredient ? 80 : 40) && localized(term.translations, { name: value => nameOk(value, ingredient ? 80 : 40) }) && (!ingredient || ((term.group === undefined || (typeof term.group === 'string' && term.group.length <= 80)) && typeof term.unit === 'string' && isUnit(term.unit) && ingredientMetadataOk(term))))
+    (term.allergy === undefined || typeof term.allergy === 'boolean') && (!term.icon || (!ingredient && tagIcons.includes(term.icon))) && nameOk(term.name, ingredient ? 80 : 40) && localized(term.translations, { name: value => nameOk(value, ingredient ? 80 : 40) }) && (!ingredient || ((term.group === undefined || (typeof term.group === 'string' && term.group.length <= 80)) && typeof term.unit === 'string' && isUnit(term.unit) && ingredientMetadataOk(term))))
   return ingredient
     ? { id: term.id, name: term.name.trim(), unit: term.unit, units: term.units ?? [term.unit], code: term.code, group: term.group?.trim() ?? builtin?.group ?? 'Overige ingrediënten', shelfDays: builtin?.shelfDays ?? term.shelfDays, translations: { ...term.translations, nl: { name: term.name.trim() } } }
-    : { id: term.id, name: term.name.trim(), icon: term.icon || undefined, translations: { ...term.translations, nl: { name: term.name.trim() } } }
+    : { id: term.id, name: term.name.trim(), icon: term.icon || undefined, allergy: term.allergy ?? false, translations: { ...term.translations, nl: { name: term.name.trim() } } }
 }
 
 function readTerms(value, kind) {
@@ -101,7 +101,7 @@ function validSource(source) {
 }
 
 export function validateRecipe(recipe, ingredients = ingredientById, tags = baseTagById) {
-  if (recipe?.tagDetails !== undefined) requireInput(Array.isArray(recipe.tagDetails) && recipe.tagDetails.length <= 20 && recipe.tagDetails.every(tag => record(tag) && idOk(tag.id) && nameOk(tag.name, 40) && (!tag.icon || tagIcons.includes(tag.icon)) && localized(tag.translations, { name: value => nameOk(value, 40) })))
+  if (recipe?.tagDetails !== undefined) requireInput(Array.isArray(recipe.tagDetails) && recipe.tagDetails.length <= 20 && recipe.tagDetails.every(tag => record(tag) && idOk(tag.id) && nameOk(tag.name, 40) && (tag.allergy === undefined || typeof tag.allergy === 'boolean') && (!tag.icon || tagIcons.includes(tag.icon)) && localized(tag.translations, { name: value => nameOk(value, 40) })))
   if (recipe?.ingredients !== undefined) {
     requireInput(record(recipe.ingredients) && Object.keys(recipe.ingredients).length <= 50 && Object.keys(recipe.ingredients).length === Object.keys(recipe.amounts ?? {}).length)
     for (const [id, item] of Object.entries(recipe.ingredients)) {
@@ -439,10 +439,13 @@ export function openStore(file) {
     const row = select.get(groupId)
     return { revision: row.revision, state: JSON.parse(row.data) }
   }
+  db.exec("CREATE TABLE IF NOT EXISTS public_tag_hidden (id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS catalog_settings (id TEXT PRIMARY KEY, data TEXT NOT NULL)")
   function publicTerms() {
-    const terms = { ingredients: [], tags: [] }
+    const terms = { ingredients: [], tags: [], retiredTagIds: db.prepare('SELECT id FROM public_tag_hidden').all().map(row => row.id), iconOptions: JSON.parse(db.prepare("SELECT data FROM catalog_settings WHERE id = 'tag-icons'").get()?.data ?? JSON.stringify(tagIcons)) }
     for (const row of db.prepare('SELECT kind, data FROM public_terms').all()) {
-      terms[row.kind === 'ingredient' ? 'ingredients' : 'tags'].push(JSON.parse(row.data))
+      const term = JSON.parse(row.data)
+      if (row.kind === 'tag') term.allergy ??= baseTagById[term.id]?.allergy ?? false
+      terms[row.kind === 'ingredient' ? 'ingredients' : 'tags'].push(term)
     }
     return terms
   }

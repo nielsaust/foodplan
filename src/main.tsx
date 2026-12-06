@@ -253,6 +253,8 @@ function RecipeArt({ recipe, compact = false }: { recipe: Recipe; compact?: bool
   </svg>
 }
 
+const recipeAllergy = (recipe: Recipe, name: string) => recipe.tagDetails?.find(tag => tag.name === name)?.allergy ?? isAllergyTag(name)
+
 function RecipeTag({ recipe, name }: { recipe: Recipe; name: string }) {
   const icon = recipe.tagDetails?.find(tag => tag.name === name)?.icon
   return <>{icon && <img className="tag-icon" src={'/lucide/' + icon + '.svg'} alt=""/>}{name}</>
@@ -401,7 +403,7 @@ function RecipeDetail({ recipe, privateRecipe, date, state, save, close, busy, e
     <p>{recipe.description}</p>
     {recipe.source === null && <p className="fine-print">Origineel recept</p>}
     {recipe.source && <p className="fine-print">Bron: <a href={recipe.source} target="_blank" rel="noreferrer">{new URL(recipe.source).hostname}</a></p>}
-    <div className="tags">{recipe.tags.map(tag => <span className={isAllergyTag(tag) ? "allergy-tag" : undefined} key={tag}><RecipeTag recipe={recipe} name={tag}/></span>)}</div>
+    <div className="tags">{recipe.tags.map(tag => <span className={recipeAllergy(recipe, tag) ? "allergy-tag" : undefined} key={tag}><RecipeTag recipe={recipe} name={tag}/></span>)}</div>
     <div className="portion-bar">
       <div><strong>Hoeveelheden</strong><small>{fixed ? `Per ${minimum} porties · minimaal één hele schotel of bereiding` : date ? 'Start met de porties van de mee-eters' : 'Het basisrecept is voor één persoon'}</small>
         {fixed && <small>{scale / minimum} × de basisbereiding van {minimum} porties</small>}
@@ -475,7 +477,7 @@ function RecipeCards({ recipes, onOpen, filters, onAdd, privateRecipe }: { priva
   const [search, setSearch] = useState('')
   const selected = filters?.selected ?? []
   const [filterOpen, setFilterOpen] = useState(false)
-  const { tagOptions, active, visible } = filterRecipes(recipes, search, selected)
+  const { tagOptions, allergyNames, active, visible } = filterRecipes(recipes, search, selected)
   return <>
     {filters && <div className="filters">
       <label className="search"><Icon name="search"/><input aria-label="Zoek op receptnaam" placeholder="Zoek op receptnaam…" value={search} onChange={event => setSearch(event.target.value)}/></label>
@@ -483,28 +485,29 @@ function RecipeCards({ recipes, onOpen, filters, onAdd, privateRecipe }: { priva
         <Icon name="filter"/>{active.length > 0 && <span aria-hidden="true">{active.length}</span>}
       </button>
     </div>}
-    {filterOpen && filters && <RecipeFilters {...{ tagOptions, active }} setSelected={filters.setSelected} reset={filters.reset} count={visible.length} close={() => setFilterOpen(false)}/>}
+    {filterOpen && filters && <RecipeFilters {...{ tagOptions, active, allergyNames }} setSelected={filters.setSelected} reset={filters.reset} count={visible.length} close={() => setFilterOpen(false)}/>}
     <RecipeGrid recipes={visible} onOpen={onOpen} onAdd={onAdd} privateRecipe={privateRecipe}/>
   </>
 }
 
 function filterRecipes(recipes: Recipe[], search: string, selected: string[]) {
-  const tagOptions = [...new Set([...allergyTags, ...selected, ...recipes.flatMap(recipe => [...recipe.tags, recipe.cuisine])])].sort((a, b) => a.localeCompare(b, 'nl'))
+  const allergyNames = [...new Set(recipes.flatMap(recipe => recipe.tags.filter(tag => recipeAllergy(recipe, tag))))]
+  const tagOptions = [...new Set([...selected, ...recipes.flatMap(recipe => [...recipe.tags, recipe.cuisine])])].sort((a, b) => a.localeCompare(b, 'nl'))
   const active = selected.filter(tag => tagOptions.includes(tag))
-  const matchingTags = recipes.filter(recipe => active.every(tag => (!isAllergyTag(tag) && recipe.cuisine === tag) || recipe.tags.includes(tag) || (tag === "Vegetarisch" && recipe.tags.includes("Vegan"))))
+  const matchingTags = recipes.filter(recipe => active.every(tag => (!allergyNames.includes(tag) && recipe.cuisine === tag) || recipe.tags.includes(tag) || (tag === "Vegetarisch" && recipe.tags.includes("Vegan"))))
   const query = nameKey(search)
   const visible = matchingTags.filter(recipe => nameKey(recipe.title).includes(query))
-  return { tagOptions, active, visible, matchingTags }
+  return { tagOptions, allergyNames, active, visible, matchingTags }
 }
 
-function RecipeFilters({ tagOptions, active, setSelected, count, close, reset, collection }: {
-  tagOptions: string[]; active: string[]; setSelected: (tags: string[]) => void; count: number; close: () => void; reset?: () => void; collection?: ReactNode
+function RecipeFilters({ tagOptions, allergyNames, active, setSelected, count, close, reset, collection }: {
+  tagOptions: string[]; allergyNames: string[]; active: string[]; setSelected: (tags: string[]) => void; count: number; close: () => void; reset?: () => void; collection?: ReactNode
 }) {
   return <Dialog title="Filter op kenmerken en allergie-informatie" close={close}>
       {collection}
       {[false, true].map(allergy => <fieldset className={allergy ? "allergy-fieldset" : undefined} key={String(allergy)}>
         <legend>{allergy ? 'Allergie-informatie' : 'Kenmerken'}</legend>
-        <div className="filter-options">{tagOptions.filter(tag => isAllergyTag(tag) === allergy).map(tag => <label className="check-row" key={tag}>
+        <div className="filter-options">{tagOptions.filter(tag => allergyNames.includes(tag) === allergy).map(tag => <label className="check-row" key={tag}>
         <input type="checkbox" checked={active.includes(tag)} onChange={event => setSelected(event.target.checked ? [...active, tag] : active.filter(item => item !== tag))}/>
         <span>{tag}</span>
       </label>)}</div></fieldset>)}
@@ -522,7 +525,7 @@ function RecipeGrid({ recipes, onOpen, disabled, onAdd, collectionBadge, private
       </button>}
       {recipes.map(recipe => <article key={recipe.id} className="recipe-card"><button type="button" className="recipe-open" disabled={disabled} onClick={() => onOpen(recipe)}>
         <div className="recipe-art"><RecipeArt recipe={recipe}/><span className="time-pill"><Icon name="clock" size={14}/>{recipe.minutes} min {collectionBadge?.(recipe.id)}</span></div>
-        <div className="recipe-body"><small>{recipe.cuisine}</small><h3>{recipe.title}</h3><p>{recipe.subtitle}</p><Nutrition recipe={recipe}/><div className="tags"><>{[...recipe.tags.filter(isAllergyTag), ...recipe.tags.filter(tag => !isAllergyTag(tag)).slice(0, 2)].map(tag => <span className={isAllergyTag(tag) ? "allergy-tag" : undefined} key={tag}><RecipeTag recipe={recipe} name={tag}/></span>)}</><Icon name="arrow" size={18}/></div></div>
+        <div className="recipe-body"><small>{recipe.cuisine}</small><h3>{recipe.title}</h3><p>{recipe.subtitle}</p><Nutrition recipe={recipe}/><div className="tags"><>{[...recipe.tags.filter(tag => recipeAllergy(recipe, tag)), ...recipe.tags.filter(tag => !recipeAllergy(recipe, tag)).slice(0, 2)].map(tag => <span className={recipeAllergy(recipe, tag) ? "allergy-tag" : undefined} key={tag}><RecipeTag recipe={recipe} name={tag}/></span>)}</><Icon name="arrow" size={18}/></div></div>
       </button><RecipeRating id={recipe.id} privateRecipe={privateRecipe}/></article>)}
     </div>
     {!recipes.length && <p className="empty">Geen recepten gevonden.</p>}
@@ -614,7 +617,7 @@ function MealRecipePicker({ recipes, privateIds, busy, choose }: {
   const [selected, setSelected] = useState<string[]>([])
   const [filterOpen, setFilterOpen] = useState(false)
   const scopedRecipes = recipes.filter(recipe => scope === 'all' || (scope === 'private') === privateIds.includes(recipe.id))
-  const { tagOptions, active, visible, matchingTags } = filterRecipes(scopedRecipes, search, selected)
+  const { tagOptions, allergyNames, active, visible, matchingTags } = filterRecipes(scopedRecipes, search, selected)
   const collectionBadge = (id: string) => <span className="recipe-collection" title={privateIds.includes(id) ? 'Privérecept' : 'Publiek recept'}>
     <Icon name={privateIds.includes(id) ? 'lock' : 'globe'} size={15}/>
     <span className="sr-only">{privateIds.includes(id) ? 'Privé' : 'Publiek'}</span>
@@ -635,7 +638,7 @@ function MealRecipePicker({ recipes, privateIds, busy, choose }: {
       {expanded ? 'Resultaten inklappen' : 'Alle zoekresultaten tonen'} ({visible.length})
     </button>
     {expanded && <div className="meal-results"><RecipeGrid collectionBadge={collectionBadge} recipes={visible} disabled={busy} onOpen={recipe => choose(recipe.id)}/></div>}
-    {filterOpen && <RecipeFilters {...{ tagOptions, active, setSelected }} count={visible.length} close={() => setFilterOpen(false)} collection={
+    {filterOpen && <RecipeFilters {...{ tagOptions, allergyNames, active, setSelected }} count={visible.length} close={() => setFilterOpen(false)} collection={
       <label className="collection-filter">Collectie
         <select value={scope} onChange={event => setScope(event.target.value)}>
           <option value="all">Alle recepten</option>
@@ -817,7 +820,7 @@ function Shopping({ state, save, busy, unitSystem }: { state: State; save: (acti
   </>
 }
 
-function Profile({ account, person, close, unitSystem, setUnitSystem, diet, setDiet }: { diet: string[]; setDiet: (tags: string[]) => void; account: Account; person?: Person; close: () => void; unitSystem: UnitSystem; setUnitSystem: (value: UnitSystem) => void }) {
+function Profile({ account, person, close, unitSystem, setUnitSystem, diet, setDiet, availableTags }: { availableTags: import('../domain/terms').Tag[]; diet: string[]; setDiet: (tags: string[]) => void; account: Account; person?: Person; close: () => void; unitSystem: UnitSystem; setUnitSystem: (value: UnitSystem) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -843,12 +846,12 @@ function Profile({ account, person, close, unitSystem, setUnitSystem, diet, setD
       {person && <label>Portiefactor<input name="factor" type="number" defaultValue={person.factor} min={0.25} max={4} step={0.25} required/></label>}
       <label>Maateenheden<select name="unitSystem" defaultValue={unitSystem}><option value="metric">Metrisch (g, ml)</option><option value="us">Amerikaans (oz, cups)</option></select></label>
       <fieldset className="full-width"><legend>Dieetvoorkeuren</legend>
-        <div className="form-row">{dietTags.filter(tag => !isAllergyTag(tag)).map(tag => <label className="check-row" key={tag}>
+        <div className="form-row">{availableTags.filter(tag => !tag.allergy).map(tag => tag.name).map(tag => <label className="check-row" key={tag}>
           <input type="checkbox" name="diet" value={tag} defaultChecked={diet.includes(tag)}/>{tag}
         </label>)}</div>
       </fieldset>
       <fieldset className="full-width allergy-fieldset"><legend>Allergie-informatie</legend>
-        <div className="form-row">{allergyTags.map(tag => <label className="check-row" key={tag}>
+        <div className="form-row">{availableTags.filter(tag => tag.allergy).map(tag => tag.name).map(tag => <label className="check-row" key={tag}>
           <input type="checkbox" name="diet" value={tag} defaultChecked={diet.includes(tag)}/>{tag}
         </label>)}</div>
       </fieldset>
@@ -923,7 +926,7 @@ function App({ account, onExpired }: { account: Account; onExpired: () => void }
     ? modal.reviewStatus === 'approved' : !!state?.publicRecipes?.[selectedRecipe.id] && !archived)
   const publicTerms = {
     ingredients: [...publicBaseTerms.ingredients.filter(term => !publishedTerms.ingredients.some(item => item.id === term.id) && !state?.retiredIngredientIds?.includes(term.id)), ...publishedTerms.ingredients],
-    tags: [...publicBaseTerms.tags, ...publishedTerms.tags],
+    tags: [...new Map([...publicBaseTerms.tags.filter(tag => !publishedTerms.retiredTagIds?.includes(tag.id)), ...publishedTerms.tags].map(tag => [tag.id, tag])).values()],
   }
   const privateTerms = {
     ingredients: Object.values(state?.customIngredients ?? {}).filter(term => !publicTerms.ingredients.some(item => item.id === term.id)),
@@ -1123,17 +1126,17 @@ function App({ account, onExpired }: { account: Account; onExpired: () => void }
         }
       }}>Uitloggen</button>
     </footer>
-    {profileOpen && state && <Profile diet={diet} setDiet={setDiet} unitSystem={unitSystem} setUnitSystem={setUnitSystem} account={account} person={state.people.find(person => person.id === account.personId)} close={() => setProfileOpen(false)}/>}
+    {profileOpen && state && <Profile availableTags={publicTerms.tags} diet={diet} setDiet={setDiet} unitSystem={unitSystem} setUnitSystem={setUnitSystem} account={account} person={state.people.find(person => person.id === account.personId)} close={() => setProfileOpen(false)}/>}
     {settingsOpen && <Settings busy={busy} error={error} restore={restore} clearDatabase={() => save({ type: 'clearDatabase' })} close={() => { setError(''); setSettingsOpen(false) }}/>}
     {state && modal && <Dialog key={modal.kind} desktopFullscreen={modal.kind === 'recipe' && modal.desktopFullscreen} toggleFullscreen={modal.kind === 'recipe' && !modal.leftoverOf ? () => showRecipe({ ...modal, desktopFullscreen: !modal.desktopFullscreen }) : undefined} printable={modal.kind === "recipe" && !modal.leftoverOf} fullscreen={modal.kind === "edit" || modal.kind === "day" || (modal.kind === "recipe" && !!modal.leftoverOf)} title={modal.kind === 'recipe' ? selectedRecipe?.title ?? 'Recept' : modal.kind === 'edit' ? (modal.isNew ? 'Recept toevoegen' : 'Recept aanpassen') : formatLong(modal.date)} close={modal.kind === 'day' ? () => { void finishDay() } : close}>
       {error && <p className="alert" role="alert">{error}</p>}
       {modal.kind === 'recipe' && !selectedRecipe && <p role="status">Dit recept is niet beschikbaar of je hebt er geen toegang toe.</p>}
       {modal.kind === 'recipe' && modal.leftoverOf && selectedRecipe && <>
-        <RecipeArt recipe={selectedRecipe}/>
+        <div className="detail-art"><RecipeArt recipe={selectedRecipe}/></div>
         <p className="recipe-meta">{selectedRecipe.cuisine}</p>
         <Nutrition recipe={selectedRecipe}/>
         <p>{selectedRecipe.description}</p>
-        <div className="tags">{selectedRecipe.tags.map(tag => <span className={isAllergyTag(tag) ? 'allergy-tag' : undefined} key={tag}><RecipeTag recipe={selectedRecipe} name={tag}/></span>)}</div>
+        <div className="tags">{selectedRecipe.tags.map(tag => <span className={recipeAllergy(selectedRecipe, tag) ? 'allergy-tag' : undefined} key={tag}><RecipeTag recipe={selectedRecipe} name={tag}/></span>)}</div>
         <div className="leftover-reference"><strong>Kliek · Opwarmen</strong><p className="leftover-instructions">{state.meals.find(meal => meal.date === modal.date && meal.leftoverOf === modal.leftoverOf)?.leftoverInstructions || `Warm het gerecht van ${formatLong(modal.leftoverOf)} op.`}</p><button className="button primary" onClick={() => openRecipe(selectedRecipe, modal.leftoverOf)}><Icon name="book"/> Open origineel recept</button></div>
       </>}
       {modal.kind === 'recipe' && !modal.leftoverOf && selectedRecipe && <RecipeDetail key={selectedRecipe.id} privateRecipe={isPrivate} recipe={selectedRecipe} unitSystem={unitSystem} ingredients={modal.reviewIngredients ?? ((modal.publicRecipe || !catalog[modal.id]) ? Object.fromEntries(publicTerms.ingredients.map(item => [item.id, item])) : householdIngredients(state))}
