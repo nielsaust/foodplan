@@ -46,6 +46,19 @@ test('guests can browse public pages and approved recipes while household data s
   const catalog = await response.json()
   assert.deepEqual(catalog.recipes.map(recipe => recipe.id).sort(), expected)
   assert.ok(catalog.terms.ingredients)
+  const suggestionsResponse = await fetch(base + '/api/ingredients')
+  assert.equal(suggestionsResponse.status, 200)
+  assert.equal(suggestionsResponse.headers.get('access-control-allow-origin'), '*')
+  const suggestions = await suggestionsResponse.json()
+  assert.equal(suggestions.optional, true)
+  assert.equal(suggestions.locale, 'nl')
+  assert.ok(suggestions.ingredients.length > 0)
+  for (const item of suggestions.ingredients) {
+    assert.ok(item.units.includes(item.unit))
+    assert.equal(item.translations.nl.name, item.name)
+  }
+  assert.ok(!JSON.stringify(suggestions).includes('Private dinner'))
+  assert.equal((await fetch(base + '/api/ingredients', { method: 'POST' })).status, 405)
   assert.ok(!JSON.stringify(catalog).includes('Private dinner'))
   for (const path of ['/', '/planner', '/recipes', '/recipes/' + expected[0], '/shopping', '/household']) {
     const page = await fetch(base + path)

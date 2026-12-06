@@ -12,7 +12,7 @@ import type { FormEvent, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { recipes as starterRecipes, dietTags, nutritionLabels, allergyTags, isAllergyTag } from '../domain/catalog'
 import type { Ingredient, Recipe } from '../domain/catalog'
-import { addDays, amount, ingredientAmount, householdIngredients, canScheduleRecipe, datesFrom, diners, formatDate, householdRecipes, portions, shoppingItems, today, weekStart } from '../domain/planning'
+import { addDays, amount, ingredientAmount, shoppingIngredientName, ingredientOptions, recipeIngredients, householdIngredients, canScheduleRecipe, datesFrom, diners, formatDate, householdRecipes, portions, shoppingItems, today, weekStart } from '../domain/planning'
 import type { Action, Person, State } from '../domain/planning'
 import { Icon, Plate } from './visuals'
 import { AccountScreen, authRequest, hasAccountLink } from './account'
@@ -317,6 +317,8 @@ function CookingMode({ title, steps, initialStep, close }: { title: string; step
 function RecipeDetail({ recipe, privateRecipe, date, state, save, close, busy, edit, copy, publish, remove, publicRemove, archived, canPlan, ingredients, unitSystem }: {
   privateRecipe?: boolean; recipe: Recipe; date?: string; state: State; save: (action: Action) => Promise<boolean>; close: () => void; busy: boolean; edit?: () => void; copy?: () => void; publish?: () => Promise<void>; remove?: () => Promise<void>; publicRemove?: (status: string) => Promise<void>; archived?: boolean; canPlan: boolean; ingredients: Record<string, Ingredient>; unitSystem: UnitSystem
 }) {
+  ingredients = recipeIngredients(recipe, ingredients)
+  const [selections, setSelections] = useState<Record<string, string>>(() => state.meals.find(meal => meal.date === date)?.ingredientSelections ?? {})
   const [publicationMessage, setPublicationMessage] = useState('')
   const [publishing, setPublishing] = useState(false)
   const [deletingPublic, setDeletingPublic] = useState(false)
@@ -329,10 +331,17 @@ function RecipeDetail({ recipe, privateRecipe, date, state, save, close, busy, e
   const [scale, setScale] = useState(() => Math.max(fixed ? minimum : 0, recipePortions(recipe, requested)))
   const [cooking, setCooking] = useState<number | null>(null)
   const planningDays = datesFrom(today(), 7)
-  const describe = (id: string, fraction = 1) => {
+  const describeOne = (id: string, fraction = 1) => {
     const item = ingredients[id]
     if (!item.unit) return item.name.toLocaleLowerCase('nl') + ' naar smaak'
     return ingredientAmount(recipe.amounts[id] === null ? null : recipe.amounts[id] * scale, item.unit, unitSystem, fraction) + ' ' + item.name.toLocaleLowerCase('nl')
+  }
+  const describe = (id: string, fraction = 1) => {
+    const group = Object.entries(recipe.ingredientChoices ?? {}).find(([, options]) => options.includes(id))
+    if (!group) return describeOne(id, fraction)
+    const [key, options] = group
+    const selected = selections[key]
+    return (selected && options.includes(selected) ? [selected] : options).map(option => describeOne(option, fraction)).join(' of ')
   }
   const steps = recipe.steps.map(step => step.split(/(\{[^}]+\})/g).map((part, index) => {
     if (!part.startsWith('{')) return part
@@ -343,7 +352,7 @@ function RecipeDetail({ recipe, privateRecipe, date, state, save, close, busy, e
     const existing = state.meals.find(meal => meal.date === day)
     if (existing && existing.recipeId !== recipe.id &&
       !window.confirm('Op ' + formatLong(day) + ' staat al ' + (existing.text ?? householdRecipes(state)[existing.recipeId]?.title ?? 'een maaltijd') + '. Deze maaltijd vervangen?')) return
-    if (await save({ type: 'meal', date: day, recipeId: recipe.id })) close()
+    if (await save({ type: 'meal', date: day, recipeId: recipe.id, ingredientSelections: selections })) close()
   }
   return <>
     <div className="detail-art"><RecipeArt recipe={recipe}/></div>
@@ -408,7 +417,12 @@ function RecipeDetail({ recipe, privateRecipe, date, state, save, close, busy, e
 
     <p className="print-portions">Voor {amount(scale, scale === 1 ? "portie" : "porties")}</p>
     <div className="recipe-columns"><section className="recipe-ingredients"><h3>Ingrediënten</h3>
-    <ul className="ingredients">{Object.entries(recipe.amounts).map(([id, base]) => <li key={id}><span>{ingredients[id].name}</span><strong>{ingredientAmount(base === null ? null : base * scale, ingredients[id].unit, unitSystem)}</strong></li>)}</ul>
+    <ul className="ingredients">{ingredientOptions(recipe).map(([key, options]) => <li key={key}>{options.length === 1 ? <><span>{ingredients[key].name}</span><strong>{ingredientAmount(recipe.amounts[key] === null ? null : recipe.amounts[key]! * scale, ingredients[key].unit, unitSystem)}</strong></> : <span>{options.map(id => describeOne(id)).join(' of ')}
+      {options.length > 1 && canPlan && <label>Keuze (optioneel)<select disabled={busy} value={selections[key] ?? ''} onChange={async event => {
+        const next = { ...selections }; if (event.target.value) next[key] = event.target.value; else delete next[key]
+        if (!date || await save({ type: 'ingredientSelections', date, selections: next })) setSelections(next)
+      }}><option value="">Nog kiezen · alle opties bewaren</option>{options.map(id => <option key={id} value={id}>{ingredients[id].name}</option>)}</select></label>}
+    </span>}</li>)}</ul>
     </section><section className="recipe-preparation"><div className="steps-heading">
       <h3>Stap voor stap</h3>
       <button className="button" onClick={() => setCooking(0)}>Kookmodus</button>
@@ -549,6 +563,10 @@ function DayMealPicker({ date, state, recipes, busy, save, openRecipe, beforeDon
     {currentRecipe && !meal?.leftoverOf && (currentRecipe.minimumServings ?? 1) > 1 && <p className="fine-print">
       {amount(requestedPortions(state, date), 'porties')} nodig, inclusief kliekdagen · {amount(cookingPortions(state, date), 'porties')} bereiden in veelvouden van {currentRecipe.minimumServings}.
     </p>}
+    {currentRecipe && meal && !meal.leftoverOf && Object.entries(currentRecipe.ingredientChoices ?? {}).map(([key, options]) => <label key={key}>Ingrediëntkeuze (optioneel)<select disabled={busy} value={meal.ingredientSelections?.[key] ?? ''} onChange={event => {
+      const selections = { ...meal.ingredientSelections }; if (event.target.value) selections[key] = event.target.value; else delete selections[key]
+      void save({ type: 'ingredientSelections', date, selections })
+    }}><option value="">{options.map(id => recipeIngredients(currentRecipe, householdIngredients(state))[id].name).join(' of ')}</option>{options.map(id => <option key={id} value={id}>{recipeIngredients(currentRecipe, householdIngredients(state))[id].name}</option>)}</select></label>)}
     {(editing || !meal) && <div className="day-meal-editor">
       <div className="day-meal-modes" role="group" aria-label="Soort avondplanning">
         <button className={'button' + (mode === 'recipe' ? ' primary' : '')} aria-pressed={mode === 'recipe'} onClick={() => setMode('recipe')}>Recept kiezen</button>
@@ -693,7 +711,7 @@ function ShoppingExport({ items, extras, close, unitSystem }: {
   const rows = [
     ...items.map(item => ({
       group: item.group,
-      text: item.name + (options.Hoeveelheden ? ' — ' + ingredientAmount(item.total, item.unit, unitSystem) : '') +
+      text: shoppingIngredientName(item, unitSystem, options.Hoeveelheden) + (options.Hoeveelheden ? ' — ' + (item.id.startsWith('choice:') ? 'Keuze' : ingredientAmount(item.total, item.unit, unitSystem)) : '') +
         (options.Dagen ? ' (nodig op ' + item.uses.map(([date]) => formatShort(date)).join(', ') + ')' : ''),
     })),
     ...extras.map(item => ({ group: 'Losse boodschappen', text: item.name })),
@@ -759,8 +777,8 @@ function Shopping({ state, save, busy, unitSystem }: { state: State; save: (acti
           const laterAmount = later.reduce((total, [, quantity]) => total + (quantity ?? 0), 0)
           return <label className={'check-row ' + (item.checked ? 'done' : '')} key={item.key}>
             <input type="checkbox" checked={item.checked} disabled={busy} onChange={event => void save({ type: 'check', key: item.key, checked: event.target.checked, start, days })}/>
-            <span>{item.name}<small>{later.length ? ingredientAmount(laterAmount, item.unit, unitSystem) + ' later kopen voor ' + later.map(([date]) => formatShort(date)).join(', ') : 'Nodig op ' + item.uses.map(([date]) => formatShort(date)).join(', ')}</small></span>
-            <strong>{ingredientAmount(item.total, item.unit, unitSystem)}</strong>
+            <span>{shoppingIngredientName(item, unitSystem)}<small>{later.length ? ingredientAmount(laterAmount, item.unit, unitSystem) + ' later kopen voor ' + later.map(([date]) => formatShort(date)).join(', ') : 'Nodig op ' + item.uses.map(([date]) => formatShort(date)).join(', ')}</small></span>
+            <strong>{(item.id.startsWith('choice:') ? 'Keuze' : ingredientAmount(item.total, item.unit, unitSystem))}</strong>
           </label>
         })}
       </section>)}

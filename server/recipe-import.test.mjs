@@ -35,7 +35,7 @@ test('import normalizes servings, reuses terms and maps scalable references with
   const state = store.read('group-a').state
   const recipe = state.recipeEdits[result.recipe.id]
   assert.equal(recipe.amounts.water, 150)
-  const tomato = Object.values(state.customIngredients).find(item => item.name === 'Tomaten')
+  const tomato = Object.values(recipe.ingredients).find(item => item.name === 'Tomaten')
   assert.equal(recipe.amounts[tomato.id], 300)
   assert.equal(recipe.steps[0], `Snijd {${tomato.id}} in stukken.`)
   assert.equal(Object.keys(state.recipeEdits).length, 1)
@@ -64,14 +64,15 @@ test('validation failures roll back all changes and leave the code usable', () =
   store.db.close()
 })
 
-test('compatible units convert to the existing ingredient unit and new tags are private', () => {
+test('imports keep recipe-local units and new tags are private', () => {
   const { store, service, create } = setup()
   const body = structuredClone(importExample)
   body.ingredients[1] = { key: 'water', name: 'Water', amount: 0.3, unit: 'l' }
   body.tags = ['Zelfgemaakt', 'zelfgemaakt']
   const { recipe: { id } } = service.receive(create().code, body)
   const state = store.read('group-a').state
-  assert.equal(state.recipeEdits[id].amounts.water, 150)
+  assert.equal(state.recipeEdits[id].amounts.water, 0.15)
+  assert.equal(state.recipeEdits[id].ingredients.water.unit, 'l')
   assert.equal(state.recipeEdits[id].tagIds.length, 1)
   assert.equal(Object.values(state.customTags)[0].name, 'Zelfgemaakt')
   assert.equal(store.publicTerms().tags.length, 0)
@@ -189,7 +190,7 @@ test('imports accept null or omitted amounts for ingredients to taste and reject
     body.steps.push('Breng op smaak met {zout}.')
     const { recipe: { id } } = service.receive(create().code, body)
     const state = store.read('group-a').state
-    const salt = Object.values(state.customIngredients).find(item => item.name === 'Zout')
+    const salt = Object.values(state.recipeEdits[id].ingredients).find(item => item.name === 'Zout')
     assert.equal(salt.unit, '')
     assert.equal(state.recipeEdits[id].amounts[salt.id], null)
     const invalid = structuredClone(body)
@@ -209,5 +210,22 @@ test('imports reuse the managed unit of builtin ingredients instead of their ori
   body.ingredients[1] = { key: 'water', name: 'Water', amount: null, unit: '' }
   const { recipe: { id } } = service.receive(create().code, body)
   assert.equal(store.read('group-a').state.recipeEdits[id].amounts.water, null)
+  store.db.close()
+})
+
+test('AI import preserves alternatives, fractions and local units without publishing ingredients', () => {
+  const { store, service, create } = setup()
+  const body = structuredClone(importExample)
+  body.ingredients.push({ key: 'spinach', name: 'Spinazie', amount: 200, unit: 'g', choice: 'greens' }, { key: 'watercress', name: 'Waterkers', amount: 150, unit: 'g', choice: 'greens' })
+  body.steps.push('Voeg {spinach:0.25} toe.')
+  const { recipe: { id } } = service.receive(create().code, body)
+  const recipe = store.read('group-a').state.recipeEdits[id]
+  assert.deepEqual(recipe.ingredientChoices, { spinach: ['spinach', 'watercress'] })
+  assert.equal(recipe.amounts.spinach, 100)
+  assert.equal(recipe.amounts.watercress, 75)
+  assert.equal(recipe.steps.at(-1), 'Voeg {spinach:0.25} toe.')
+  assert.equal(store.publicTerms().ingredients.length, 0)
+  const invalid = structuredClone(body); invalid.ingredients.pop()
+  assert.throws(() => service.receive(create().code, invalid), /alternatieven/)
   store.db.close()
 })

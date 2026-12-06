@@ -87,3 +87,12 @@ test('AI import keeps source servings separate from preparation size', t => {
   assert.match(instructions, /minimumServings/)
   assert.match(instructions, /4, 8, 12/)
 })
+
+test('nutrition estimates do not add alternatives or reuse a food ID after local unit/name edits', async () => {
+  const { nutrition } = await import('../domain/nutrition.ts')
+  const local = { ...recipes[0], ingredients: { spinach: { id: 'spinach', name: 'Spinazie', unit: 'g', group: 'Groente & fruit' } }, amounts: { spinach: 200 }, steps: ['Bak {spinach}.'] }
+  assert.ok(nutrition(local))
+  assert.equal(nutrition({ ...local, ingredientChoices: { spinach: ['spinach', 'watercress'] } }), undefined)
+  assert.equal(nutrition({ ...local, ingredients: { spinach: { ...local.ingredients.spinach, unit: 'tl' } } }), undefined)
+  assert.equal(nutrition({ ...local, ingredients: { spinach: { ...local.ingredients.spinach, name: 'Waterkers' } } }), undefined)
+})

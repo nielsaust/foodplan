@@ -241,7 +241,25 @@ textarea:focus-visible { outline: 3px solid #82a867; outline-offset: -3px; }
 .recipe-editor { display: grid; gap: 10px; }
 .recipe-editor > .button { justify-self: start; }
 .editor-fields > label:first-child, .editor-add > label { flex: 1; }
-.ingredient-edit { display: grid; grid-template-columns: minmax(0, 1fr) 92px 28px 40px; gap: 7px; align-items: center; font-size: .89rem; }
+.ingredient-edit { display: grid; grid-template-columns: minmax(0, 2fr) minmax(80px, 1fr) minmax(0, 1.5fr) 40px; gap: 10px; align-items: end; padding: 14px; border: 1px solid var(--line); border-radius: 10px; font-size: .89rem; }
+.ingredient-edit > small { grid-column: 1; overflow-wrap: anywhere; }
+.ingredient-edit > label:nth-last-child(2) { grid-column: 2 / 4; }
+.ingredient-edit > .icon-button { grid-column: 4; grid-row: 1; }
+.ingredient-edit input, .ingredient-edit select { width: 100%; min-width: 0; }
+.term-admin-fields[hidden] { display: none; }
+.term-admin-fields details { flex: 1 1 100%; }
+.term-admin-fields summary { cursor: pointer; }
+.term-admin-fields fieldset { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.term-admin-fields fieldset label { flex: 0 1 170px; }
+@media (max-width: 600px) {
+  .ingredient-edit { grid-template-columns: minmax(0, 1fr) 90px 36px; }
+  .ingredient-edit > label:first-child { grid-column: 1 / 3; }
+  .ingredient-edit > label:nth-child(2) { grid-column: 2; grid-row: 2; }
+  .ingredient-edit > label:nth-child(3) { grid-column: 1; grid-row: 2; }
+  .ingredient-edit > small { grid-column: 1 / -1; }
+  .ingredient-edit > label:nth-last-child(2) { grid-column: 1 / -1; }
+  .ingredient-edit > .icon-button { grid-column: 3; }
+}
 .step-edit { padding: 9px 0; border-bottom: 1px solid var(--line); }
 .step-edit .form-row { margin-top: 5px; }
 .step-edit select { flex: 1; min-width: 170px; }

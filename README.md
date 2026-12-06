@@ -20,7 +20,7 @@ FOODPLAN_PUBLIC_URL=http://127.0.0.1:8787
 
 Meld je aan met het ingestelde testadres en open de bevestigingslink uit `docker compose -f compose.local.yaml logs --tail 50 app`. Gebruik in de browser hetzelfde adres als in `FOODPLAN_PUBLIC_URL`. Met het ingestelde eigenaaradres neem je de bestaande lokale planning over.
 
-Open [Aan tafel](http://localhost:8787). Hernoem de voorbeeldpersonen via **Huisgenoten**. Gebruik in de weekplanning de personenknop bij een dag om aan te geven wie mee-eet. Klik op een geplande maaltijd voor het geschaalde recept. Houd de titel ingedrukt en sleep naar een vrije dag, of kies een datum via het dagmenu. Via **Recepten** kun je gerechten toevoegen, aanpassen en meerdere kenmerken tegelijk filteren. De recepteditor gebruikt de gedeelde ingrediëntenlijst. Via **Boodschappen** kun je de lijst met instelbare opmaak als tekst kopiëren.
+Open [Aan tafel](http://localhost:8787). Hernoem de voorbeeldpersonen via **Huisgenoten**. Gebruik in de weekplanning de personenknop bij een dag om aan te geven wie mee-eet. Klik op een geplande maaltijd voor het geschaalde recept. Houd de titel ingedrukt en sleep naar een vrije dag, of kies een datum via het dagmenu. Via **Recepten** kun je gerechten toevoegen, aanpassen en meerdere kenmerken tegelijk filteren. De recepteditor bewaart ingrediënten in het recept en biedt publieke suggesties om te kopiëren. Via **Boodschappen** kun je de lijst met instelbare opmaak als tekst kopiëren.
 
 ```sh
 docker compose -f compose.local.yaml logs -f app
@@ -116,9 +116,9 @@ verplichte gegevens, regels voor doorvragen en het exacte vervaltijdstip.
   in infrastructuur). De database bewaart alleen een hash van de code.
 - Het invoerformaat en een compleet voorbeeld staan in `domain/recipe-import.ts`.
   Ingrediënthoeveelheden gelden voor `servings`; opslag gebeurt per portie.
-  Voedingswaarden zijn al per portie. De backend hergebruikt bestaande ingrediënten
-  en kenmerken en zet compatibele eenheden om. Onverenigbare eenheden geven een
-  fout met de verwachte eenheid.
+  Voedingswaarden zijn al per portie. Ingrediënten en eenheden worden in het recept
+  zelf bewaard; publieke suggesties beperken de invoer niet. Bestaande kenmerken
+  worden hergebruikt.
 - Succes geeft HTTP 201 met `recipe: { id, title }`. Receptopslag en verbruik van
   de code gebeuren in één transactie. HTTP 400 laat de code beschikbaar voor een
   gecorrigeerd verzoek. Verlopen, vervangen of gebruikte codes geven HTTP 401;
@@ -129,46 +129,83 @@ verplichte gegevens, regels voor doorvragen en het exacte vervaltijdstip.
 Controleer de import met Node.js 22.13 of nieuwer:
 `node --experimental-strip-types --test server/recipe-import.test.mjs`.
 
-Nieuwe ingrediënten en kenmerken worden bij het opslaan van een recept toegevoegd aan
-de eigen groep. Een superuser kan ze onder **Beheer** publiceren. Publiceer eerst de
-privétermen van een recept voordat je het recept zelf goedkeurt.
+## Ingrediënten in recepten en publieke suggesties
 
-Onder **Beheer → Ingrediënten en kenmerken** kun je een categorie kiezen en via
-**Controleer soortgelijk ingrediënt** een dubbel ingrediënt vervangen door een
-bestaand ingrediënt. De zoekfunctie toont publieke ingrediënten en ingrediënten
-van hetzelfde huishouden. Compatibele eenheden worden omgerekend; hoeveelheden,
-stapverwijzingen (ook deelhoeveelheden), vertalingen en publicatie-inzendingen
-worden in één transactie bijgewerkt. Een privé-ingrediënt wordt alleen binnen
-zijn huishouden vervangen; een publiek ingrediënt in alle huishoudens en
-publicatieversies. Controleer na samenvoegen de afvinkstatus van boodschappen,
-vooral wanneer het doelingrediënt al in hetzelfde recept stond.
+Elk recept bewaart `ingredients: Record<string, Ingredient>` met een eigen kopie
+van naam, eenheid, categorie en optionele vertalingen, plus de hoeveelheden per
+portie in `amounts`. Een ID is uniek binnen het recept. Nieuwe ingrediënten in de
+editor krijgen automatisch een Engelse code via de bestaande vertaalservice;
+bij uitval verschijnt een melding en wordt een leesbare Nederlandse code gebruikt.
+De codes blijven stabiel bij een naamswijziging. Stappen gebruiken `{spinach}`,
+`{spinach:0.25}`, `{spinach:0.3333333333333333}` of `{spinach:0.5}`. De editor heeft
+een keuzelijst voor alles, ¼, ⅓ en ½. De eenheid en naam zijn per recept te wijzigen.
+Naar smaak gebruikt `unit: ""` en `amounts[id]: null`; dit schaalt niet mee.
 
-In het ingrediëntenbeheer kun je ook de **Eenheid** wijzigen, afzonderlijk of via
-**Selectie opslaan**. Compatibele eenheden worden omgerekend in bestaande recepten
-en inzendingen. Bij niet-omrekenbare eenheden (bijvoorbeeld g naar tl) blijft het
-getal gelijk en moet je de hoeveelheden controleren. **Geen eenheid (naar smaak)**
-verwijdert bestaande hoeveelheden; deze ingrediënten schalen niet met porties en
-worden niet opgeteld op de boodschappenlijst. Terug naar een meetbare eenheid geeft
-bestaande recepten een beginhoeveelheid van 1 per portie. Bij een eenheidswijziging
-worden de boodschappenstatussen van dat ingrediënt gewist zodat je ze opnieuw kunt
-controleren.
+Alternatieven staan in `ingredientChoices`, bijvoorbeeld
+`{"spinach":["spinach","watercress"]}` met `amounts: {"spinach":200,"watercress":150}`.
+Elke optie heeft zijn eigen ingrediëntkopie en hoeveelheid. De eerste optie is
+de sleutel; een ingrediënt mag maar in één keuzegroep staan. Een stapverwijzing
+naar een optie toont de hele keuze, of de gekozen optie voor die kookdag.
+Bij AI-import krijgen alternatieven dezelfde optionele `ingredients[].choice`
+code; de server maakt daar een keuzegroep van. Zie `domain/recipe-import.ts`.
 
-De receptimport-API accepteert hiervoor bijvoorbeeld
-`{"key":"zout","name":"Zout","unit":"","amount":null}`. Bij `unit: ""` mag
-`amount` ook ontbreken; een numerieke hoeveelheid wordt afgewezen. Het opgeslagen
-recept bevat `amounts[ingredientId] = null`. Bij een meetbare eenheid blijft een
-positieve numerieke hoeveelheid verplicht. De gegenereerde API-instructies leggen
-dit ook uit. Voor een bestaand ingrediënt moet de eenheid overeenkomen met de
-catalogus of automatisch omrekenbaar zijn.
+De planning bewaart optionele `ingredientSelections`, bijvoorbeeld
+`{"spinach":"watercress"}`, op de maaltijd. `POST /api/state` accepteert dit bij
+`type: "meal"` en afzonderlijk met
+`{"type":"ingredientSelections","date":"2026-12-07","selections":{"spinach":"watercress"}}`.
+`selections: {}` maakt de keuze weer open. Kopiëren en verplaatsen behouden de
+keuzes; kliekdagen gebruiken de keuze van hun kookdag. Als receptopties worden
+verwijderd, vervallen de bijbehorende keuzes in de planning.
 
-Onder **Beheer → Ingrediëntcategorieën**, ook bereikbaar via **Categorieën** in
-het ingrediëntenbeheer, kun je categorieën toevoegen en hernoemen. Bij verwijderen
-kies je een vervangende categorie; ingrediënten blijven behouden. **Overige
-ingrediënten** blijft als vaste opvangcategorie bestaan. Categorieën werken door
-in privé-ingrediënten, publieke ingrediënten, standaardingrediënten en opgeslagen
-inzendingen. Bestaande categorieën worden automatisch uit de catalogus herkend.
+De boodschappenlijst toont een open keuze als één regel, bijvoorbeeld
+**400 g Spinazie of 300 g Waterkers**. Na kiezen telt alleen die optie mee.
+Automatische voedingswaardeschattingen worden bij keuzerecepten weggelaten om
+niet beide opties op te tellen. Zelf ingevoerde voedingswaarden blijven gelden
+voor het basisrecept. Gewone ingrediënten worden over recepten heen samengevoegd op genormaliseerde
+naam én dezelfde eenheid. Verschillende eenheden blijven apart: er wordt geen
+onbekende omrekening tussen gewicht, volume of stuks aangenomen.
 
-Tests: `node --experimental-strip-types --test server/ingredient-management.test.mjs`.
+Onder **Beheer → Ingrediënten en kenmerken** maakt de beheerder publieke
+suggesties aan en stelt per ingrediënt meerdere geschikte eenheden en een
+standaardeenheid in. Namen hebben `translations.nl.name`; `name` blijft de
+Nederlandse terugvalwaarde. De lijst biedt zoeken, categorie- en eenheidfilters,
+sortering, compacte weergave en 10/20/50/100 regels per pagina. Categorieën zijn
+apart te beheren. Beheerwijzigingen gelden voor toekomstige kopieën; bestaande
+recepten en publicatieversies behouden hun gegevens. Receptpublicatie maakt
+receptingrediënten niet publiek als suggestie. Alleen kenmerken kunnen nog op
+goedkeuring wachten. Publieke catalogusexport bevat de ingrediënten in de recepten.
+
+`GET /api/ingredients` is openbaar en alleen-lezen, zonder token. De volledige URL
+is `https://<jouw-domein>/api/ingredients`. Het antwoord bevat `locale: "nl"`,
+`optional: true`, `ingredients` met `units` en `translations.nl`, en de beschikbare
+`units`. Alleen publieke suggesties komen terug, geen privégegevens. De
+AI-instructie bevat automatisch deze URL; eigen ingrediënten blijven toegestaan.
+`POST /api/auth/ingredient-create` is alleen voor superusers. Het bestaande
+`ingredient-edit` accepteert ook `units`; `unit` moet daarin voorkomen.
+
+## Migratie van bestaande recepten
+
+Bij serverstart worden oude privérecepten en alle publicatieversies automatisch
+omgezet in SQLite-transacties, voordat de server verzoeken accepteert. Bestaande
+IDs, stapverwijzingen, hoeveelheden en planning blijven behouden. De oude
+`customIngredients` worden na het kopiëren verwijderd; boodschappenstatussen
+worden naar de nieuwe naam/eenheid-sleutels omgezet. Bij ontbrekende ingrediënten
+breekt de migratie af en rolt de transactie terug, zodat ontbrekende brongegevens
+eerst hersteld kunnen worden. Herhaald starten is veilig.
+
+Maak vóór de eerste uitrol een consistente databaseback-up met de bestaande
+back-upprocedure (inclusief WAL, of stop de app voordat je het bestand kopieert).
+Handmatig uitvoeren met dezelfde database-instelling als de app:
+
+```sh
+DATABASE_PATH=data/aan-tafel.sqlite npm run migrate:ingredients
+```
+
+Dezelfde omzetting gebeurt bij herstel van oude huishoudback-ups. Nieuwe
+back-ups bewaren de ingrediëntkopieën en planningkeuzes. Oudere appversies kennen
+dit model niet; gebruik bij terugrollen ook de databaseback-up van vóór migratie.
+
+Tests: `npm test` met Node.js 22.13 of nieuwer; `npm run build` controleert ook TypeScript.
 
 Onder **Profiel** kies je metrische of Amerikaanse maateenheden. De app rekent de
 weergave van het recept, de bereidingsstappen en de boodschappenlijst om; de

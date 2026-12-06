@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { ingredientById } from '../domain/catalog.ts'
 import { baseTags, nameKey } from '../domain/terms.ts'
-import { isUnit, quantityInUnit } from '../domain/units.ts'
+import { isUnit } from '../domain/units.ts'
 import { AuthError } from './auth.mjs'
 import { InputError } from './store.mjs'
 
@@ -30,30 +30,30 @@ export function importAction(body, state, publicTerms) {
   const terms = { ingredients: [], tags: [] }
   const keys = new Map()
   const amounts = {}
+  const ingredients = {}
+  const choiceGroups = {}
   for (const entry of body.ingredients) {
-    check(record(entry) && Object.keys(entry).every(key => ['key', 'name', 'amount', 'unit'].includes(key)) &&
+    check(record(entry) && Object.keys(entry).every(key => ['key', 'name', 'amount', 'unit', 'choice'].includes(key)) &&
       typeof entry.key === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(entry.key) && !keys.has(entry.key) &&
       text(entry.name, 80) && typeof entry.unit === 'string' && isUnit(entry.unit) &&
       (entry.unit === '' ? entry.amount === null || entry.amount === undefined : Number.isFinite(entry.amount) && entry.amount > 0),
     'Elk ingrediënt vereist een unieke key, name en toegestane unit. Gebruik een positieve amount, of null/geen amount bij unit "" (naar smaak).')
-    let ingredient = available.find(item => nameKey(item.name) === nameKey(entry.name))
-    if (!ingredient) {
-      ingredient = { id: 'ingredient-' + randomBytes(16).toString('hex'), name: entry.name.trim(), unit: entry.unit }
-      terms.ingredients.push(ingredient)
-      available.push(ingredient)
+    const known = available.find(item => nameKey(item.name) === nameKey(entry.name))
+    const ingredient = { ...known, id: entry.key, code: entry.key, name: entry.name.trim(), unit: entry.unit, group: known?.group ?? 'Overige ingrediënten', translations: { nl: { name: entry.name.trim() } } }
+    ingredients[entry.key] = ingredient
+    amounts[entry.key] = entry.unit ? entry.amount / body.servings : null
+    check(amounts[entry.key] === null || (amounts[entry.key] > 0 && amounts[entry.key] <= 10000), `De hoeveelheid voor ${entry.name} per portie moet groter dan 0 en maximaal 10000 zijn.`)
+    keys.set(entry.key, entry.key)
+    if (entry.choice !== undefined) {
+      check(typeof entry.choice === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(entry.choice), 'choice moet een code zijn; gebruik dezelfde code voor alternatieven.')
+      choiceGroups[entry.choice] ??= []
+      choiceGroups[entry.choice].push(entry.key)
     }
-    if (entry.unit === '' || ingredient.unit === '') {
-      check(entry.unit === ingredient.unit, `Ingrediënt ${entry.name} bestaat ${ingredient.unit ? 'met eenheid ' + ingredient.unit : 'zonder eenheid (naar smaak)'}. Gebruik dezelfde eenheid of pas het ingrediënt aan in beheer.`)
-      amounts[ingredient.id] = null
-      keys.set(entry.key, ingredient.id)
-      continue
-    }
-    const value = quantityInUnit(entry.amount / body.servings, entry.unit, ingredient.unit)
-    check(value !== undefined, `Ingrediënt ${entry.name} bestaat met eenheid ${ingredient.unit}. Geef de hoeveelheid in die eenheid; vraag door als de omrekening onbekend is.`)
-    amounts[ingredient.id] = (amounts[ingredient.id] ?? 0) + value
-    check(amounts[ingredient.id] > 0 && amounts[ingredient.id] <= 10000, `De hoeveelheid voor ${entry.name} per portie moet groter dan 0 en maximaal 10000 zijn.`)
-    keys.set(entry.key, ingredient.id)
   }
+  const ingredientChoices = Object.fromEntries(Object.values(choiceGroups).map(options => {
+    check(options.length >= 2 && options.length <= 10, 'Een ingrediëntkeuze vereist twee tot tien alternatieven.')
+    return [options[0], options]
+  }))
   const tagIds = [...new Set(body.tags.map(name => {
     let tag = knownTags.find(item => nameKey(item.name) === nameKey(name))
     if (!tag) {
@@ -70,7 +70,7 @@ export function importAction(body, state, publicTerms) {
   return { type: 'saveRecipe', terms, recipe: {
     id: randomUUID(), title: body.title, subtitle: body.subtitle, cuisine: body.cuisine,
     description: body.description, minutes: body.minutes, minimumServings: body.minimumServings, source: body.source, theme: 'green',
-    amounts, steps, tags: body.tags, tagIds, ...(body.nutrition === undefined ? {} : { nutrition: body.nutrition }),
+    ingredients, ingredientChoices, amounts, steps, tags: body.tags, tagIds, ...(body.nutrition === undefined ? {} : { nutrition: body.nutrition }),
   } }
 }
 

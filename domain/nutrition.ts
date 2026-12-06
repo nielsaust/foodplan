@@ -1,3 +1,5 @@
+import { ingredientById } from './catalog.ts'
+import { nameKey } from './terms.ts'
 import type { Recipe } from './catalog.ts'
 
 // Representative values from food composition data and product labels.
@@ -19,9 +21,13 @@ const foods: Record<string, [kcal: number, protein: number, fiber: number, divis
 }
 
 export function nutrition(recipe: Recipe) {
+  if (Object.keys(recipe.ingredientChoices ?? {}).length) return undefined
   const totals = { kcal: 0, protein: 0, fiber: 0 }
   for (const [id, quantity] of Object.entries(recipe.amounts)) {
     if (quantity === null) continue
+    const ingredient = recipe.ingredients?.[id]
+    const known = ingredientById[id]
+    if (ingredient && (!known || ingredient.unit !== known.unit || nameKey(ingredient.name) !== nameKey(known.name))) return undefined
     const food = foods[id]
     if (!food) return undefined
     const [kcal, protein, fiber, divisor] = food

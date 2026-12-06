@@ -1,3 +1,4 @@
+import { embedIngredients, migrateHouseholdIngredients, migrateRecipeIngredients } from './recipe-ingredients.mjs'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -36,13 +37,18 @@ const recipeTranslationFields = {
   steps: value => Array.isArray(value) && value.length <= 30 && value.every(step => nameOk(step, 600)),
 }
 
+const ingredientMetadataOk = (item, requireCompatible = true) =>
+  (item.units === undefined || (Array.isArray(item.units) && item.units.length > 0 && item.units.length <= 30 && item.units.every(isUnit) && new Set(item.units).size === item.units.length && (!requireCompatible || item.units.includes(item.unit)))) &&
+  (item.code === undefined || (typeof item.code === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.code) && item.code.length <= 64)) &&
+  (item.shelfDays === undefined || (Number.isInteger(item.shelfDays) && item.shelfDays >= 1 && item.shelfDays <= 3650))
+
 export function validateTerm(term, kind, allowBuiltin = false) {
   const ingredient = kind === 'ingredient'
   const builtin = ingredient && allowBuiltin && Object.hasOwn(ingredientById, term?.id) ? ingredientById[term.id] : undefined
   requireInput(record(term) && typeof term.id === 'string' && (builtin || new RegExp('^' + kind + '-[a-f0-9]{32}$').test(term.id)) &&
-    nameOk(term.name, ingredient ? 80 : 40) && localized(term.translations, { name: value => nameOk(value, ingredient ? 80 : 40) }) && (!ingredient || ((term.group === undefined || (typeof term.group === 'string' && term.group.length <= 80)) && typeof term.unit === 'string' && isUnit(term.unit) && (term.code === undefined || (typeof term.code === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(term.code) && term.code.length <= 64)))))
+    nameOk(term.name, ingredient ? 80 : 40) && localized(term.translations, { name: value => nameOk(value, ingredient ? 80 : 40) }) && (!ingredient || ((term.group === undefined || (typeof term.group === 'string' && term.group.length <= 80)) && typeof term.unit === 'string' && isUnit(term.unit) && ingredientMetadataOk(term))))
   return ingredient
-    ? { id: term.id, name: term.name.trim(), unit: term.unit, code: term.code, group: term.group?.trim() ?? builtin?.group ?? 'Overige ingrediënten', shelfDays: builtin?.shelfDays ?? term.shelfDays, translations: term.translations }
+    ? { id: term.id, name: term.name.trim(), unit: term.unit, units: term.units ?? [term.unit], code: term.code, group: term.group?.trim() ?? builtin?.group ?? 'Overige ingrediënten', shelfDays: builtin?.shelfDays ?? term.shelfDays, translations: { ...term.translations, nl: { name: term.name.trim() } } }
     : { id: term.id, name: term.name.trim(), translations: term.translations }
 }
 
@@ -80,15 +86,12 @@ function prepareTerms(state, recipe, additions, publicTerms) {
     availableTags[term.id] = term
   }
   validateRecipe(recipe, availableIngredients, availableTags)
-  for (const id of Object.keys(recipe.amounts)) {
-    if (!Object.hasOwn(ingredientById, id)) customIngredients[id] = availableIngredients[id]
-  }
   for (const id of recipe.tagIds ?? []) {
     if (!Object.hasOwn(baseTagById, id)) customTags[id] = availableTags[id]
   }
-  state.customIngredients = customIngredients
   state.customTags = customTags
-  return recipe.tagIds ? { ...recipe, tags: recipe.tagIds.map(id => availableTags[id].name) } : recipe
+  const embedded = embedIngredients(recipe, availableIngredients)
+  return recipe.tagIds ? { ...embedded, tags: recipe.tagIds.map(id => availableTags[id].name) } : embedded
 }
 
 function validSource(source) {
@@ -101,6 +104,21 @@ function validSource(source) {
 }
 
 export function validateRecipe(recipe, ingredients = ingredientById, tags = baseTagById) {
+  if (recipe?.ingredients !== undefined) {
+    requireInput(record(recipe.ingredients) && Object.keys(recipe.ingredients).length <= 50 && Object.keys(recipe.ingredients).length === Object.keys(recipe.amounts ?? {}).length)
+    for (const [id, item] of Object.entries(recipe.ingredients)) {
+      requireInput(/^[a-z0-9-]{1,64}$/.test(id) && item?.id === id && nameOk(item.name, 80) && typeof item.unit === 'string' && isUnit(item.unit) && typeof item.group === 'string' && item.group.length <= 80 && ingredientMetadataOk(item, false) && localized(item.translations, { name: value => nameOk(value, 80) }))
+    }
+    ingredients = recipe.ingredients
+  }
+  if (recipe?.ingredientChoices !== undefined) {
+    requireInput(record(recipe.ingredientChoices) && Object.keys(recipe.ingredientChoices).length <= 25)
+    const used = new Set()
+    for (const [id, options] of Object.entries(recipe.ingredientChoices)) {
+      requireInput(Array.isArray(options) && options.length >= 2 && options.length <= 10 && options[0] === id)
+      for (const option of options) { requireInput(typeof option === 'string' && Object.hasOwn(recipe.amounts ?? {}, option) && !used.has(option)); used.add(option) }
+    }
+  }
   requireInput(recipe && idOk(recipe.id) && nameOk(recipe.title, 100) &&
     typeof recipe.subtitle === 'string' && recipe.subtitle.length <= 160 &&
     nameOk(recipe.cuisine, 80) && nameOk(recipe.description, 1600) && validSource(recipe.source) &&
@@ -135,6 +153,10 @@ export function validateRecipe(recipe, ingredients = ingredientById, tags = base
   }
 }
 
+function validateSelections(recipe, selections) {
+  requireInput(recipe && record(selections) && Object.entries(selections).every(([key, id]) => typeof id === 'string' && recipe.ingredientChoices?.[key]?.includes(id)))
+}
+
 function importState(backup, publicRecipes, publicIngredients) {
   const unique = (values, key) => new Set(values.map(key)).size === values.length
   if (backup?.format !== 'aan-tafel' || backup.version !== 1 || !record(backup.state)) {
@@ -156,13 +178,15 @@ function importState(backup, publicRecipes, publicIngredients) {
     requireInput(record(recipeEdits))
     for (const [id, recipe] of Object.entries(recipeEdits)) {
       requireInput(recipe?.id === id)
-      validateRecipe(recipe, { ...ingredientById, ...publicIngredients, ...customIngredients }, { ...baseTagById, ...customTags })
+      recipeEdits[id] = embedIngredients(recipe, { ...ingredientById, ...publicIngredients, ...customIngredients })
+      validateRecipe(recipeEdits[id], { ...ingredientById, ...publicIngredients, ...customIngredients }, { ...baseTagById, ...customTags })
     }
   }
   const catalog = householdRecipes({ recipeEdits, includeStarterRecipes, publicRecipes })
   requireInput(Array.isArray(meals) && meals.every(meal =>
     record(meal) && dateOk(meal.date) && (meal.recipeId === '' ? nameOk(meal.text, 160) : idOk(meal.recipeId) && Object.hasOwn(catalog, meal.recipeId) && meal.text === undefined)
   ) && unique(meals, meal => meal.date))
+  for (const meal of meals) if (meal.ingredientSelections !== undefined) validateSelections(catalog[meal.recipeId], meal.ingredientSelections)
   requireInput(meals.every(meal => meal.leftoverOf === undefined || (dateOk(meal.leftoverOf) && [1, 2, 3].some(days => addDays(meal.leftoverOf, days) === meal.date) && meals.some(source => source.date === meal.leftoverOf && !source.leftoverOf && source.recipeId === meal.recipeId))))
   requireInput(record(attendance) && Object.entries(attendance).every(([date, ids]) =>
     dateOk(date) && Array.isArray(ids) && ids.every(id => peopleIds.has(id))
@@ -172,7 +196,9 @@ function importState(backup, publicRecipes, publicIngredients) {
   requireInput(Array.isArray(extras) && extras.every(extra =>
     record(extra) && idOk(extra.id) && nameOk(extra.name, 100) && typeof extra.checked === 'boolean'
   ) && unique(extras, extra => extra.id))
-  return { household, people, meals, attendance, checked, purchased, extras, recipeEdits, includeStarterRecipes, customIngredients, customTags }
+  const restored = { household, people, meals, attendance, checked, purchased, extras, recipeEdits, includeStarterRecipes, customTags, customIngredients, ingredientModelVersion: backup.state.ingredientModelVersion }
+  migrateHouseholdIngredients(restored, { ...ingredientById, ...publicIngredients })
+  return restored
 }
 
 function apply(state, action, publicTerms = emptyTerms) {
@@ -181,7 +207,7 @@ function apply(state, action, publicTerms = emptyTerms) {
     case 'clearDatabase':
       Object.assign(state, {
         people: [], meals: [], attendance: {}, checked: [], purchased: [], extras: [],
-        recipeEdits: {}, customIngredients: {}, customTags: {}, includeStarterRecipes: false,
+        recipeEdits: {}, customTags: {}, includeStarterRecipes: false, ingredientModelVersion: 2,
       })
       break
     case 'renameHousehold':
@@ -222,12 +248,15 @@ function apply(state, action, publicTerms = emptyTerms) {
     case 'saveRecipe': {
       const recipe = prepareTerms(state, action.recipe, action.terms ?? emptyTerms, publicTerms)
       requireInput(!recipes.some(starter => starter.id === recipe.id) || Object.hasOwn(state.recipeEdits ?? {}, recipe.id))
-      const { imageAi, image, id, title, subtitle, cuisine, description, minutes, minimumServings, theme, tags, tagIds, amounts, steps, translations, source, nutrition } = recipe
+      const { imageAi, image, id, title, subtitle, cuisine, description, minutes, minimumServings, theme, tags, tagIds, ingredients, ingredientChoices, amounts, steps, translations, source, nutrition } = recipe
       state.recipeEdits = { ...state.recipeEdits, [id]: {
-        id, imageAi, image, tagIds, translations, nutrition, title: title.trim(), subtitle: subtitle.trim(), cuisine: cuisine.trim(),
+        id, imageAi, image, tagIds, ingredients, ingredientChoices, translations, nutrition, title: title.trim(), subtitle: subtitle.trim(), cuisine: cuisine.trim(),
         description: description.trim(), source: source?.trim() ?? source, minutes, minimumServings, theme,
         tags: [...new Set(tags.map(tag => tag.trim()))], amounts, steps: steps.map(step => step.trim()),
       } }
+      for (const meal of state.meals.filter(meal => meal.recipeId === recipe.id)) {
+        meal.ingredientSelections = Object.fromEntries(Object.entries(meal.ingredientSelections ?? {}).filter(([key, id]) => recipe.ingredientChoices?.[key]?.includes(id)))
+      }
       break
     }
     case 'moveMeal': {
@@ -253,15 +282,24 @@ function apply(state, action, publicTerms = emptyTerms) {
       meal.date = action.to
       break
     }
+    case 'ingredientSelections': {
+      requireInput(dateOk(action.date))
+      const meal = state.meals.find(item => item.date === action.date && !item.leftoverOf)
+      requireInput(meal)
+      validateSelections(householdRecipes(state)[meal.recipeId], action.selections)
+      meal.ingredientSelections = action.selections
+      break
+    }
     case 'meal':
       if (action.leftoverOf !== undefined) {
         const source = state.meals.find(item => item.date === action.leftoverOf && !item.leftoverOf && !item.text)
         requireInput(dateOk(action.leftoverOf) && [1, 2, 3].some(days => addDays(action.leftoverOf, days) === action.date) && source?.recipeId === action.recipeId && action.text === undefined)
       }
       requireInput(dateOk(action.date) && (action.text !== undefined ? nameOk(action.text, 160) && action.recipeId === null : action.recipeId === null || (idOk(action.recipeId) && canScheduleRecipe(state, action.recipeId))))
+      if (action.ingredientSelections !== undefined) validateSelections(householdRecipes(state)[action.recipeId], action.ingredientSelections)
       state.meals = state.meals.filter(item => item.date !== action.date && item.leftoverOf !== action.date)
       if (action.text !== undefined) state.meals.push({ date: action.date, recipeId: '', text: action.text.trim() })
-      else if (action.recipeId) state.meals.push({ date: action.date, recipeId: action.recipeId, ...(action.leftoverOf ? { leftoverOf: action.leftoverOf } : {}) })
+      else if (action.recipeId) state.meals.push({ date: action.date, recipeId: action.recipeId, ingredientSelections: action.ingredientSelections, ...(action.leftoverOf ? { leftoverOf: action.leftoverOf } : {}) })
       break
     case 'copyWeek': {
       requireInput(dateOk(action.from) && weekStart(action.from) === action.from)
@@ -433,13 +471,14 @@ export function openStore(file) {
   })
 
   let addCatalog = state => state
+  migrateRecipeIngredients({ db, publicTerms, transaction })
   return {
     setCatalog(enrich) { addCatalog = enrich },
     withCatalog: state => addCatalog(state),
     db, transaction, legacyGroupId, read, publicTerms,
     createGroup(groupId, name) {
       insert.run(groupId, 0, JSON.stringify({
-        household: { id: groupId, name }, people: [], meals: [], attendance: {}, checked: [], extras: [],
+        ingredientModelVersion: 2, household: { id: groupId, name }, people: [], meals: [], attendance: {}, checked: [], extras: [],
       }))
     },
     write(groupId, action, restore = false) {
@@ -448,13 +487,13 @@ export function openStore(file) {
         const next = restore ? importState(action, addCatalog({ meals: action?.state?.meals ?? [] }).publicRecipes, Object.fromEntries(publicTerms().ingredients.map(item => [item.id, item]))) : addCatalog(state)
         if (restore && db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'ingredient_merges'").get()) {
           const merged = db.prepare("SELECT source_id FROM ingredient_merges WHERE group_id = '' OR group_id = ?").all(groupId)
-          if (Object.values(next.recipeEdits ?? {}).some(recipe => merged.some(row => Object.hasOwn(recipe.amounts, row.source_id)))) throw new InputError('Deze back-up bevat een samengevoegd ingrediënt. Werk de receptverwijzingen bij voordat je de back-up herstelt.')
+          if (Object.values(next.recipeEdits ?? {}).some(recipe => merged.some(row => !recipe.ingredients && Object.hasOwn(recipe.amounts, row.source_id)))) throw new InputError('Deze back-up bevat een samengevoegd ingrediënt. Werk de receptverwijzingen bij voordat je de back-up herstelt.')
         }
         if (restore) next.household = state.household
         else {
           if (action?.type === 'saveRecipe' && db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'ingredient_merges'").get()) {
             const merged = db.prepare("SELECT source_id FROM ingredient_merges WHERE group_id = '' OR group_id = ?").all(groupId)
-            if (merged.some(row => Object.hasOwn(action.recipe?.amounts ?? {}, row.source_id))) throw new InputError('Een ingrediënt is inmiddels samengevoegd. Herlaad het recept en kies het bestaande ingrediënt.')
+            if (merged.some(row => !action.recipe?.ingredients && Object.hasOwn(action.recipe?.amounts ?? {}, row.source_id))) throw new InputError('Een ingrediënt is inmiddels samengevoegd. Herlaad het recept en kies het bestaande ingrediënt.')
           }
           apply(next, action, action?.type === 'saveRecipe' ? publicTerms() : undefined)
         }

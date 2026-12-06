@@ -12,14 +12,14 @@ import { quantityInUnit, unitChoices } from '../domain/units'
 type ManagedAccount = { id: string; name: string; email: string; groupId: string; role: string; created: number | null; blocked: number; superuser: number; granted: number }
 type ManagedGroup = { id: string; name: string; members: number; created: number | null; blocked: number }
 type Publication = { id: string; title: string; groupName: string; status: 'pending' | 'approved' | 'rejected' | 'archived'; created: number }
-type PendingTerm = { id: string; groupId: string; groupName: string; kind: 'ingredient' | 'tag'; name: string; unit?: string; code?: string; group?: string }
+type PendingTerm = { id: string; groupId: string; groupName: string; kind: 'ingredient' | 'tag'; name: string; units?: string[]; unit?: string; code?: string; group?: string }
 type IngredientCategory = { name: string; count: number }
 export type Review = { recipe: Recipe; ingredients: Record<string, Ingredient> }
 type Overview = { accounts: ManagedAccount[]; groups: ManagedGroup[]; publications: Publication[]; terms: PendingTerm[]; publicIngredients: Ingredient[]; categories: IngredientCategory[]; retiredIngredientIds: string[] }
 const sections = {
   transfer: { title: 'Publieke recepten overzetten', description: 'Importeer of exporteer recepten via een JSON-bestand.' },
   publications: { title: 'Receptpublicaties', description: 'Beoordeel inzendingen en beheer gepubliceerde recepten.' },
-  terms: { title: 'Ingrediënten en kenmerken', description: 'Bekijk nieuwe termen en maak ze publiek.' },
+  terms: { title: 'Ingrediënten en kenmerken', description: 'Beheer publieke suggesties en beoordeel kenmerken.' },
   categories: { title: 'Ingrediëntcategorieën', description: 'Beheer de categorieën op de boodschappenlijst.' },
   accounts: { title: 'Accounts', description: 'Beheer gebruikers en beheerrechten.' },
   emails: { title: 'Accountmails', description: 'Bewerk Nederlandse mailteksten en bekijk een voorbeeld.' },
@@ -96,8 +96,8 @@ export function AdminPage({ accountId, groupId, openRecipe, revision }: { revisi
     setBusy(true)
     setError('')
     setMessage('')
-    try { await work() }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'De actie is niet gelukt.') }
+    try { await work(); return true }
+    catch (failure) { setError(failure instanceof Error ? failure.message : 'De actie is niet gelukt.'); return false }
     finally { setBusy(false) }
   }
   function change(route: string, body: Record<string, unknown>) {
@@ -291,19 +291,24 @@ export function AdminPage({ accountId, groupId, openRecipe, revision }: { revisi
   </>
 }
 
-type TermRow = { id: string; name: string; kind: 'ingredient' | 'tag'; groupId?: string; groupName?: string; unit?: string; code?: string; builtin?: boolean; group?: string }
-type TermDraft = { name: string; code: string; group: string; unit: string }
+type TermRow = { id: string; name: string; kind: 'ingredient' | 'tag'; groupId?: string; groupName?: string; unit?: string; units?: string[]; code?: string; builtin?: boolean; group?: string }
+type TermDraft = { name: string; code: string; group: string; unit: string; units: string[] }
 
 function TermManagement({ pending, published, categories, retiredIds, openCategories, busy, change }: {
   pending: PendingTerm[]; published: Ingredient[]; busy: boolean
   categories: IngredientCategory[]; retiredIds: string[]; openCategories: () => void
-  change: (route: string, body: Record<string, unknown>) => Promise<void>
+  change: (route: string, body: Record<string, unknown>) => Promise<boolean>
 }) {
-  const [scope, setScope] = useState<'pending' | 'public' | 'all'>(() => new URLSearchParams(window.location.search).get('scope') === 'all' ? 'all' : 'pending')
+  const [scope, setScope] = useState<'pending' | 'public' | 'all'>(() => new URLSearchParams(window.location.search).get('scope') === 'all' ? 'all' : 'public')
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get('category') ?? undefined)
   const [bulkCategory, setBulkCategory] = useState('')
   const [withoutCode, setWithoutCode] = useState(false)
+  const [pageSize, setPageSize] = useState(20)
+  const [sort, setSort] = useState('name')
+  const [unitFilter, setUnitFilter] = useState('*')
+  const [compact, setCompact] = useState(false)
+  const [creating, setCreating] = useState(false)
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<string[]>([])
   const [drafts, setDrafts] = useState<Record<string, TermDraft>>({})
@@ -311,7 +316,7 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
   const [suggesting, setSuggesting] = useState(false)
   const [notice, setNotice] = useState('')
   const keyFor = (term: TermRow) => (term.groupId ?? '') + '/' + term.id
-  const draftFor = (term: TermRow) => drafts[keyFor(term)] ?? { name: term.name, code: term.code ?? '', group: term.group ?? 'Overige ingrediënten', unit: term.unit ?? '' }
+  const draftFor = (term: TermRow) => drafts[keyFor(term)] ?? { name: term.name, code: term.code ?? '', group: term.group ?? 'Overige ingrediënten', unit: term.unit ?? '', units: term.units ?? [term.unit ?? ''] }
   const payload = (term: TermRow) => ({ id: term.id, groupId: term.groupId, kind: term.kind, ...draftFor(term) })
   const publicRows: TermRow[] = [
     ...publicBaseTerms.ingredients.filter(term => !published.some(item => item.id === term.id) && !retiredIds.includes(term.id))
@@ -319,11 +324,11 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
     ...published.map(term => ({ ...term, builtin: publicBaseTerms.ingredients.some(item => item.id === term.id), kind: 'ingredient' as const })),
   ]
   const rows: TermRow[] = (scope === 'pending' ? pending : scope === 'public' ? publicRows : [...publicRows, ...pending]).filter(term =>
+    (unitFilter === '*' || (term.units ?? [term.unit]).includes(unitFilter)) &&
     (!withoutCode || (term.kind === 'ingredient' && !(term.code ?? '').trim())) &&
     (categoryFilter === undefined || (term.kind === 'ingredient' && (term.group ?? 'Overige ingrediënten') === categoryFilter)) &&
     [term.name, term.code ?? '', term.groupName ?? ''].some(value => nameKey(value).includes(nameKey(search))))
-    .sort((a, b) => a.name.localeCompare(b.name, 'nl'))
-  const pageSize = 20
+    .sort((a, b) => (sort === 'group' ? (a.group ?? '').localeCompare(b.group ?? '', 'nl') : sort === 'code' ? (a.code ?? '').localeCompare(b.code ?? '', 'nl') : 0) || a.name.localeCompare(b.name, 'nl') * (sort === 'name-desc' ? -1 : 1))
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
   const currentPage = Math.min(page, pageCount - 1)
   const pageNumbers = pageCount <= 8
@@ -371,6 +376,8 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
     setNotice('')
   }
   return <>
+    <button className="button primary" disabled={locked} onClick={() => setCreating(value => !value)}>Nieuw publiek ingrediënt</button>
+    {creating && <NewPublicIngredient busy={locked} categories={categories} change={change} done={() => setCreating(false)}/>}
     <div className="form-row">
       <button className={'button' + (scope === 'pending' ? ' primary' : '')} aria-pressed={scope === 'pending'} disabled={locked}
         onClick={() => switchScope('pending')}>Goed te keuren <span className="admin-badge">{pending.length}</span></button>
@@ -380,6 +387,10 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
       {scope === 'all' && <button className="button primary" aria-pressed="true">Alle ingrediënten</button>}
     </div>
     <div className="form-row admin-bulk">
+      <label>Per pagina<select value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); goToPage(0) }}>{[10, 20, 50, 100].map(size => <option key={size}>{size}</option>)}</select></label>
+      <label>Sorteren<select value={sort} onChange={event => { setSort(event.target.value); goToPage(0) }}><option value="name">Naam A–Z</option><option value="name-desc">Naam Z–A</option><option value="group">Categorie</option><option value="code">Code</option></select></label>
+      <label>Eenheid<select value={unitFilter} onChange={event => { setUnitFilter(event.target.value); goToPage(0) }}><option value="*">Alle eenheden</option>{unitChoices.map(unit => <option key={unit.id} value={unit.id}>{unit.label}</option>)}</select></label>
+      <label className="check-row"><input type="checkbox" checked={compact} onChange={event => setCompact(event.target.checked)}/>Compacte weergave</label>
       <label>Zoeken<input type="search" value={search} disabled={locked} onChange={event => {
         setSearch(event.target.value)
         setPage(0)
@@ -441,7 +452,8 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
           onChange={event => setSelected(current => event.target.checked ? [...current, key] : current.filter(id => id !== key))}/>
         <div>
           <small>{term.builtin ? 'Standaard' : term.groupName ?? 'Publiek'} · {term.unit === '' ? 'naar smaak' : term.unit ?? 'Kenmerk'}</small>
-          <form className="form-row term-admin-fields" onSubmit={event => {
+          {compact && <strong>{term.name} · {(term.units ?? [term.unit]).map(unit => unit || 'naar smaak').join(', ')}</strong>}
+          <form hidden={compact} className="form-row term-admin-fields" onSubmit={event => {
             event.preventDefault()
             const publish = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'publish'
             void change(publish ? 'term-publish' : 'ingredient-edit', payload(term))
@@ -450,9 +462,10 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
               disabled={locked} onChange={event => updateDraft(term, { name: event.target.value })}/></label>
             {term.kind === 'ingredient' && <label>Code<input maxLength={64} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={draft.code}
               disabled={locked} onChange={event => updateDraft(term, { code: event.target.value })}/></label>}
-            {term.kind === 'ingredient' && <label>Eenheid<select value={draft.unit} disabled={locked} onChange={event => updateDraft(term, { unit: event.target.value })}>
+            {term.kind === 'ingredient' && <label>Eenheid<select value={draft.unit} disabled={locked} onChange={event => updateDraft(term, { unit: event.target.value, units: [...new Set([...draft.units, event.target.value])] })}>
               {unitChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}{choice.id ? ` (${choice.id})` : ''}</option>)}
             </select></label>}
+            {term.kind === 'ingredient' && <details><summary>Geschikte eenheden: {draft.units.map(unit => unit || 'naar smaak').join(', ')}</summary><fieldset><legend>Geschikte eenheden</legend>{unitChoices.map(option => <label className="check-row" key={option.id}><input type="checkbox" checked={draft.units.includes(option.id)} disabled={locked || option.id === draft.unit} onChange={event => updateDraft(term, { units: event.target.checked ? [...draft.units, option.id] : draft.units.filter(unit => unit !== option.id) })}/>{option.label}</label>)}</fieldset></details>}
             {term.kind === 'ingredient' && <label className="ingredient-category-field">Categorie<select value={draft.group} disabled={locked} onChange={event => updateDraft(term, { group: event.target.value })}>
               {draft.group === '' && <option value="">Niet op boodschappenlijst</option>}
               {categories.map(category => <option key={category.name} value={category.name}>{category.name}</option>)}
@@ -464,14 +477,7 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
             </>}
             {term.groupId && <button className="button" value="publish" disabled={locked}>Publiek maken</button>}
           </form>
-          {term.kind === 'ingredient' && draft.unit !== term.unit && <p className="muted">{draft.unit === ''
-            ? 'Bestaande hoeveelheden vervallen. Dit ingrediënt wordt naar smaak gebruikt.'
-            : term.unit === '' ? 'Bestaande recepten krijgen 1 als hoeveelheid per portie. Controleer deze hoeveelheden.'
-            : quantityInUnit(1, term.unit ?? '', draft.unit) === undefined ? 'Deze eenheden zijn niet automatisch omrekenbaar. Het getal blijft gelijk; controleer de hoeveelheden in bestaande recepten.'
-            : 'Bestaande hoeveelheden worden omgerekend naar de nieuwe eenheid.'}</p>}
-          {term.kind === 'ingredient' && <IngredientMerge source={term} busy={locked} change={change}
-            options={[...publicRows, ...pending.filter(item => item.kind === 'ingredient' && item.groupId === term.groupId && !publicRows.some(publicTerm => publicTerm.id === item.id))]
-              .filter(item => item.id !== term.id)}/>}
+          {!compact && term.kind === 'ingredient' && <small>Wijzigingen gelden voor nieuwe kopieën. Bestaande recepten behouden hun eigen ingrediënten.</small>}
         </div>
       </article>
     })}
@@ -488,32 +494,24 @@ function TermManagement({ pending, published, categories, retiredIds, openCatego
   </>
 }
 
-function IngredientMerge({ source, options, busy, change }: { source: TermRow; options: TermRow[]; busy: boolean; change: (route: string, body: Record<string, unknown>) => Promise<void> }) {
-  const [target, setTarget] = useState<TermRow>()
-  const noQuantity = source.unit === '' && target?.unit === ''
-  const ratio = noQuantity ? 1 : target && source.unit && target.unit ? quantityInUnit(1, source.unit, target.unit) : undefined
-  return <details className="ingredient-merge">
-    <summary>Controleer soortgelijk ingrediënt</summary>
-    <div className="ingredient-merge-content">
-      <p>Is dit hetzelfde ingrediënt onder een andere naam? Zoek het bestaande ingrediënt om {source.name} daarmee te vervangen.</p>
-      <TermPicker label="Bestaand ingrediënt zoeken" options={options} maxLength={80} disabled={busy}
-        describe={item => `${item.unit || 'naar smaak'} · ${item.groupId ? item.groupName : 'Publiek'}`}
-        pick={setTarget}/>
-      {target && <>
-        <div className="ingredient-merge-preview"><strong>{source.name} → {target.name}</strong><p>{ratio === undefined
-          ? `De eenheden ${source.unit || 'geen eenheid'} en ${target.unit || 'geen eenheid'} zijn niet automatisch omrekenbaar. Kies een ander ingrediënt.`
-          : noQuantity ? 'Recepten, stappen en vertalingen worden bijgewerkt. Dit ingrediënt blijft naar smaak, zonder hoeveelheid.' : `1 ${source.unit} wordt ${new Intl.NumberFormat('nl-NL', { maximumFractionDigits: 6 }).format(ratio)} ${target.unit}${target.unit?.endsWith('.') ? '' : '.'} Recepten, stappen en vertalingen worden bijgewerkt. Bestaande hoeveelheden worden opgeteld.`}</p>
-          <small>{source.groupId ? `Geldt voor privérecepten en inzendingen van ${source.groupName}.` : 'Geldt voor alle huishoudens en publieke recepten.'} Controleer na samenvoegen de afvinkstatus op je boodschappenlijst.</small></div>
-        <button type="button" className="button" disabled={busy || ratio === undefined} onClick={() => {
-          if (!window.confirm(`${source.name} vervangen door ${target.name}? Het oorspronkelijke ingrediënt verdwijnt en alle bijbehorende receptverwijzingen worden bijgewerkt. Dit kan niet via deze pagina worden teruggedraaid.`)) return
-          void change('ingredient-merge', { id: source.id, groupId: source.groupId, targetId: target.id })
-        }}>Vervang door {target.name}</button>
-      </>}
-    </div>
-  </details>
+function NewPublicIngredient({ busy, categories, change, done }: { busy: boolean; categories: IngredientCategory[]; change: (route: string, body: Record<string, unknown>) => Promise<boolean>; done: () => void }) {
+  const [name, setName] = useState('')
+  const [code, setCode] = useState('')
+  const [codeError, setCodeError] = useState('')
+  const [units, setUnits] = useState(['g'])
+  const [group, setGroup] = useState('Overige ingrediënten')
+  return <form className="recipe-editor" onSubmit={async event => { event.preventDefault(); if (await change('ingredient-create', { name, code: code || undefined, unit: units[0], units, group, translations: { nl: { name } } })) done() }}>
+    <label>Naam (Nederlands)<input required maxLength={80} value={name} onChange={event => setName(event.target.value)}/></label>
+    <label>Engelse code<input maxLength={64} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={code} onChange={event => setCode(event.target.value)}/></label>
+    <button type="button" className="button" disabled={busy || !name} onClick={async () => { setCodeError(''); try { const result = await adminRequest<{ code: string }>('ingredient-code-suggest', { name, id: '' }); setCode(result.code) } catch (error) { setCodeError(error instanceof Error ? error.message : 'Vertalen lukt nu niet.') } }}>Engelse code voorstellen</button>
+    {codeError && <p role="alert">{codeError}</p>}
+    <label>Categorie<select value={group} onChange={event => setGroup(event.target.value)}>{categories.map(category => <option key={category.name}>{category.name}</option>)}</select></label>
+    <fieldset><legend>Geschikte eenheden (eerste selectie is standaard)</legend>{unitChoices.map(option => <label className="check-row" key={option.id}><input type="checkbox" checked={units.includes(option.id)} onChange={event => setUnits(event.target.checked ? [...units, option.id] : units.filter(unit => unit !== option.id))}/>{option.label}</label>)}</fieldset>
+    <button className="button primary" disabled={busy || !units.length}>Publiek ingrediënt opslaan</button>
+  </form>
 }
 
-function CategoryManagement({ categories, busy, change }: { categories: IngredientCategory[]; busy: boolean; change: (route: string, body: Record<string, unknown>) => Promise<void> }) {
+function CategoryManagement({ categories, busy, change }: { categories: IngredientCategory[]; busy: boolean; change: (route: string, body: Record<string, unknown>) => Promise<boolean> }) {
   return <div className="category-management">
     <form className="form-row" onSubmit={event => {
       event.preventDefault()
@@ -526,7 +524,7 @@ function CategoryManagement({ categories, busy, change }: { categories: Ingredie
   </div>
 }
 
-function CategoryRow({ category, categories, busy, change }: { category: IngredientCategory; categories: IngredientCategory[]; busy: boolean; change: (route: string, body: Record<string, unknown>) => Promise<void> }) {
+function CategoryRow({ category, categories, busy, change }: { category: IngredientCategory; categories: IngredientCategory[]; busy: boolean; change: (route: string, body: Record<string, unknown>) => Promise<boolean> }) {
   const [name, setName] = useState(category.name)
   const [replacement, setReplacement] = useState('Overige ingrediënten')
   const protectedCategory = category.name === 'Overige ingrediënten'

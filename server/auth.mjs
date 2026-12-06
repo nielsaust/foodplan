@@ -265,6 +265,12 @@ export function createAuth(store, mail = sendMail) {
         requireSuperuser(current)
         moderation.bulkDecide(body.ids ?? [body.id], body.status)
         return { message: 'Publicatiestatus opgeslagen.' }
+      case 'recipe-ingredient-code':
+        requireLogin(current)
+        return moderation.suggestIngredientCode(body.name, body.id ?? '', body.reserved)
+      case 'ingredient-create':
+        requireSuperuser(current)
+        return moderation.createIngredient(body)
       case 'ingredient-code-suggest':
         requireSuperuser(current)
         return moderation.suggestIngredientCode(body.name, body.id, body.reserved)

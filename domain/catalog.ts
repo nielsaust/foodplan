@@ -4,6 +4,7 @@ export type Ingredient = {
   id: string
   name: string
   unit: string
+  units?: string[]
   group: string
   code?: string
   shelfDays?: number
@@ -48,6 +49,11 @@ export const ingredients: Ingredient[] = [
   { id: 'water', name: 'Water', unit: 'ml', group: '' },
 ]
 
+for (const ingredient of ingredients) {
+  ingredient.units ??= [ingredient.unit]
+  ingredient.translations ??= { nl: { name: ingredient.name } }
+}
+
 export const ingredientById = Object.fromEntries(ingredients.map(item => [item.id, item]))
 export const allergyTags = ['Glutenvrij', 'Lactosevrij', 'Pindavrij', 'Notenvrij', 'Sojavrij'] as const
 export const isAllergyTag = (tag: string) => allergyTags.some(label => label === tag)
@@ -71,6 +77,8 @@ export type Recipe = {
   tags: string[]
   tagIds?: string[]
   translations?: Localized<{ title: string; subtitle: string; cuisine: string; description: string; steps: string[] }>
+  ingredients?: Record<string, Ingredient>
+  ingredientChoices?: Record<string, string[]>
   amounts: Record<string, number | null>
   steps: string[]
 }

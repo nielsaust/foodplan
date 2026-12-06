@@ -2,6 +2,8 @@ import { isAppPath } from '../domain/navigation.ts'
 import { createServer } from 'node:http'
 import { createReadStream, statSync } from 'node:fs'
 import { extname, resolve, sep } from 'node:path'
+import { ingredientById } from '../domain/catalog.ts'
+import { unitChoices } from '../domain/units.ts'
 import { today } from '../domain/planning.ts'
 import { receiveDeployWebhook } from './deploy-webhook.mjs'
 import { AuthError, createAuth, requireOwner } from './auth.mjs'
@@ -26,6 +28,13 @@ const json = (response, status, data, headers = {}) => {
 const server = createServer(async (request, response) => {
   try {
     const path = new URL(request.url, 'http://localhost').pathname
+    if (path === '/api/ingredients') {
+      if (request.method !== 'GET') return json(response, 405, { error: 'Gebruik GET.' }, { Allow: 'GET' })
+      const retired = new Set(auth.moderation.ingredientManagement.retiredIds())
+      const ingredients = Object.values({ ...ingredientById, ...Object.fromEntries(store.publicTerms().ingredients.map(item => [item.id, item])) })
+        .filter(item => !retired.has(item.id)).map(item => ({ ...item, units: item.units ?? [item.unit], translations: { ...item.translations, nl: { name: item.name } } }))
+      return json(response, 200, { locale: 'nl', optional: true, description: 'Suggesties om te kopiëren naar een recept. Eigen ingrediënten en eenheden zijn toegestaan.', ingredients, units: unitChoices }, { 'Access-Control-Allow-Origin': '*' })
+    }
     if (path === '/api/recipe-import' || path === '/api/recipe-import-links') {
       if (request.method !== 'POST') return json(response, 405, { error: 'Gebruik POST met een JSON-recept.' }, { Allow: 'POST' })
       const creating = path === '/api/recipe-import-links'

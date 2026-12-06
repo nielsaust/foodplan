@@ -1,14 +1,16 @@
 import type { Ingredient, Recipe } from './catalog.ts'
 import { ingredientById, recipeById } from './catalog.ts'
 import type { Terms, Tag } from './terms.ts'
+import { nameKey } from './terms.ts'
 import { convertQuantity } from './units.ts'
 import type { UnitSystem } from './units.ts'
 
 export type Person = { id: string; name: string; factor: number }
-export type Meal = { date: string; recipeId: string; text?: string; leftoverOf?: string }
+export type Meal = { date: string; recipeId: string; text?: string; leftoverOf?: string; ingredientSelections?: Record<string, string> }
 export type Extra = { id: string; name: string; checked: boolean }
 export type RecipeRating = { total: number; count: number; household: Record<string, number> }
 export type State = {
+  ingredientModelVersion?: 2
   recipeRatings?: { public: Record<string, RecipeRating>; private: Record<string, RecipeRating> }
   household: { id: string; name: string }
   includeStarterRecipes?: boolean
@@ -36,7 +38,15 @@ export const canScheduleRecipe = (state: State, id: string) =>
 export const householdIngredients = (state: State) => Object.fromEntries(Object.entries({ ...ingredientById, ...state.publicIngredients, ...state.customIngredients })
   .filter(([id]) => !state.retiredIngredientIds?.includes(id)))
 
+export const recipeIngredients = (recipe: Recipe, fallback: Record<string, Ingredient> = ingredientById) => recipe.ingredients ?? fallback
+export const ingredientOptions = (recipe: Recipe): [string, string[]][] => {
+  const choices = recipe.ingredientChoices ?? {}
+  const grouped = new Set(Object.values(choices).flat())
+  return Object.keys(recipe.amounts).flatMap(id => choices[id] ? [[id, choices[id]] as [string, string[]]] : grouped.has(id) ? [] : [[id, [id]] as [string, string[]]])
+}
+
 export type Action =
+  | { type: 'ingredientSelections'; date: string; selections: Record<string, string> }
   | { type: 'rateRecipe'; recipeId: string; privateRecipe: boolean; score: number }
   | { type: 'renameHousehold'; name: string }
   | { type: 'clearDatabase' }
@@ -46,7 +56,7 @@ export type Action =
   | { type: 'moveMeal'; from: string; to: string; recipeId: string; text?: string; insert?: boolean }
   | { type: 'person'; id: string; name: string; factor: number }
   | { type: 'removePerson'; id: string }
-  | { type: 'meal'; date: string; recipeId: string | null; text?: string; leftoverOf?: string }
+  | { type: 'meal'; date: string; recipeId: string | null; text?: string; leftoverOf?: string; ingredientSelections?: Record<string, string> }
   | { type: 'copyWeek'; from: string }
   | { type: 'attendance'; date: string; id: string; present: boolean }
   | { type: 'checkAll'; start: string; days: number; checked?: boolean }
@@ -105,27 +115,41 @@ export function cookingPortions(state: State, date: string) {
   return recipe && !meal.leftoverOf ? recipePortions(recipe, requested) : requested
 }
 
+type ShoppingIngredient = Ingredient & { alternatives?: { name: string; value: number | null; unit: string }[] }
+export function shoppingIngredientName(item: ShoppingIngredient, system: UnitSystem = 'metric', includeQuantity = true) {
+  return item.alternatives?.map(option => (includeQuantity ? ingredientAmount(option.value, option.unit, system) + ' ' : '') + option.name).join(' of ') ?? item.name
+}
+
 export function shoppingItems(state: State, start: string, days: number) {
   const catalog = householdRecipes(state)
-  const ingredients = householdIngredients(state)
+  const fallback = householdIngredients(state)
   const purchased = new Set(state.purchased)
-  const totals = new Map<string, { total: number | null; uses: [string, number | null][] }>()
+  const totals = new Map<string, { ingredient: ShoppingIngredient; total: number | null; uses: [string, number | null][] }>()
   for (const date of datesFrom(start, days)) {
     const meal = state.meals.find(item => item.date === date)
     const scale = cookingPortions(state, date)
     if (!meal || meal.leftoverOf || !scale || !catalog[meal.recipeId]) continue
-    for (const [id, base] of Object.entries(catalog[meal.recipeId].amounts)) {
-      if (!ingredients[id].group) continue
-      const value = ingredients[id].unit && base !== null ? base * scale : null
+    const recipe = catalog[meal.recipeId]
+    const ingredients = recipeIngredients(recipe, fallback)
+    for (const [choice, options] of ingredientOptions(recipe)) {
+      const selected = meal.ingredientSelections?.[choice]
+      const ids = selected && options.includes(selected) ? [selected] : options
+      const unresolved = ids.length > 1
+      const item = ingredients[ids[0]]
+      if (!item || (!unresolved && !item.group)) continue
+      const base = recipe.amounts[ids[0]]
+      const value = unresolved || !item.unit || base === null ? null : base * scale
+      const id = unresolved ? 'choice:' + recipe.id + ':' + choice + ':' + date : nameKey(item.name) + ':' + item.unit
+      const ingredient: ShoppingIngredient = unresolved ? { id, alternatives: ids.map(id => ({ name: ingredients[id].name, value: recipe.amounts[id] === null ? null : recipe.amounts[id]! * scale, unit: ingredients[id].unit })), name: ids.map(id => ingredientAmount(recipe.amounts[id] === null ? null : recipe.amounts[id]! * scale, ingredients[id].unit) + ' ' + ingredients[id].name).join(' of '), unit: '', group: item.group || 'Overige ingrediënten' } : { ...item, id }
       if (purchased.has(purchaseKey(id, date, value))) continue
-      const entry = totals.get(id) ?? { total: 0, uses: [] }
-      entry.total = value === null ? null : (entry.total ?? 0) + value
+      const entry = totals.get(id) ?? { ingredient, total: 0, uses: [] }
+      entry.total = value === null || entry.total === null ? null : entry.total + value
       entry.uses.push([date, value])
       totals.set(id, entry)
     }
   }
   return [...totals].map(([id, entry]) => {
     const key = JSON.stringify([id, entry.uses])
-    return { ...ingredients[id], ...entry, key, checked: state.checked.includes(key) }
+    return { ...entry.ingredient, total: entry.total, uses: entry.uses, key, checked: state.checked.includes(key) }
   }).sort((a, b) => a.name.localeCompare(b.name, 'nl'))
 }
